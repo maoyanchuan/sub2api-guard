@@ -53,9 +53,10 @@ class Config:
     fail_streak_to_pause: int = 2
     min_active_accounts: int = 2
     auto_recover: bool = False
-    recover_interval_seconds: int = 7200
+    recover_interval_seconds: int = 21600  # default 6 hours based on community cooldown guidance
     update_account_notes: bool = True
     dry_run: bool = True
+    auto_test_enabled: bool = False  # Always off by default; user starts manually from panel
     state_file: str = "/data/state.json"
     web_enabled: bool = True
     web_host: str = "0.0.0.0"
@@ -86,9 +87,10 @@ class Config:
             fail_streak_to_pause=_parse_int(os.getenv("FAIL_STREAK_TO_PAUSE"), 2, 1),
             min_active_accounts=_parse_int(os.getenv("MIN_ACTIVE_ACCOUNTS"), 2, 0),
             auto_recover=_parse_bool(os.getenv("AUTO_RECOVER"), False),
-            recover_interval_seconds=_parse_int(os.getenv("RECOVER_INTERVAL_SECONDS"), 7200, 60),
+            recover_interval_seconds=_parse_int(os.getenv("RECOVER_INTERVAL_SECONDS"), 21600, 60),
             update_account_notes=_parse_bool(os.getenv("UPDATE_ACCOUNT_NOTES"), True),
             dry_run=_parse_bool(os.getenv("DRY_RUN"), True),
+            auto_test_enabled=_parse_bool(os.getenv("AUTO_TEST_ENABLED"), False),
             state_file=os.getenv("STATE_FILE", "/data/state.json").strip() or "/data/state.json",
             web_enabled=_parse_bool(os.getenv("WEB_ENABLED"), True),
             web_host=os.getenv("WEB_HOST", "0.0.0.0").strip() or "0.0.0.0",

@@ -111,6 +111,27 @@ class GuardTest(unittest.TestCase):
         guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=100.0)
         self.assertEqual(client.sched_calls, [])
 
+    def test_auto_test_is_off_until_manually_enabled_per_group(self) -> None:
+        accounts = [_acc(1, (2,)), _acc(2, (3,))]
+        client = FakeClient(accounts, self.groups)
+        ok_res = CcfpResult(ok=True, score=100, verdict="ok", elapsed_seconds=20.0, error="", rate_limited=False, summary="", raw={})
+        cfg = Config(dry_run=False, min_active_accounts=1)
+        guard = AccountGuard(cfg, client, StateStore(self.state_path), probe_runner=lambda *_: ok_res)
+
+        # Default: nothing runs automatically
+        self.assertIsNone(guard.run_due_group_auto_probes(now_ts=10000.0))
+
+        # Manually enable group 2
+        guard.set_group_auto_enabled(2, True)
+        res = guard.run_due_group_auto_probes(now_ts=10000.0)
+        self.assertIsNotNone(res)
+        self.assertEqual(res["account_id"], 1)
+
+        # Settings update persists
+        s = guard.update_settings({"recover_cooldown_hours": 12, "iq_pass_score": 80})
+        self.assertEqual(s["recover_cooldown_hours"], 12.0)
+        self.assertEqual(s["iq_pass_score"], 80)
+
 
 if __name__ == "__main__":
     unittest.main()

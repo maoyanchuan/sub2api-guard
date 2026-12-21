@@ -25,8 +25,9 @@ def _setup_logging() -> None:
 def main() -> int:
     _setup_logging()
     parser = argparse.ArgumentParser(description="Sub2API external IQ & health guard")
-    parser.add_argument("--once", action="store_true", help="Run one status scan and one probe, then exit")
+    parser.add_argument("--once", action="store_true", help="Run one status scan and exit")
     parser.add_argument("--account-id", type=int, default=None, help="Probe a specific account ID once and exit")
+    parser.add_argument("--level", choices=("quick", "standard", "full"), default=None, help="Override probe level")
     parser.add_argument("--dry-run", action="store_true", help="Force dry-run mode (never pause/resume accounts)")
     args = parser.parse_args()
 
@@ -50,12 +51,9 @@ def main() -> int:
     guard = AccountGuard(cfg, client, state)
 
     logging.info(
-        "sub2api-guard started | base_url=%s | model=%s | interval=%ss | dry_run=%s | min_active=%d | web=%s:%d",
+        "sub2api-guard started | base_url=%s | model=%s | auto_test=manual-per-group | web=%s:%d",
         cfg.base_url,
         cfg.test_model_id,
-        cfg.check_interval_seconds,
-        cfg.dry_run,
-        cfg.min_active_accounts,
         cfg.web_host if cfg.web_enabled else "off",
         cfg.web_port,
     )
@@ -67,13 +65,12 @@ def main() -> int:
         if target is None:
             logging.error("Account ID %s not found.", args.account_id)
             return 1
-        result = guard.run_single_probe(target, all_accounts, groups_map, time.time())
+        result = guard.run_single_probe(target, all_accounts, groups_map, time.time(), level=args.level)
         logging.info("Single probe result: %s", result)
         return 0
 
     if args.once:
         guard.scan_status_only()
-        guard.run_next_round_robin_probe(time.time())
         return 0
 
     if cfg.web_enabled:
@@ -81,7 +78,6 @@ def main() -> int:
         logging.info("Chinese web panel listening on http://%s:%d", cfg.web_host, cfg.web_port)
 
     last_status_scan = 0.0
-    last_probe = 0.0
     while True:
         now_ts = time.time()
         try:
@@ -92,9 +88,8 @@ def main() -> int:
             if now_ts - last_status_scan >= cfg.status_scan_seconds:
                 guard.scan_status_only()
                 last_status_scan = now_ts
-            if now_ts - last_probe >= cfg.check_interval_seconds:
-                guard.run_next_round_robin_probe(now_ts)
-                last_probe = now_ts
+            # Only runs for groups where the user manually clicked "开始整组自动测试"
+            guard.run_due_group_auto_probes(now_ts)
         except Exception as exc:  # noqa: BLE001
             logging.exception("Guard cycle error: %s", exc)
         time.sleep(2)
