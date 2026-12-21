@@ -28,6 +28,8 @@ class AccountInfo:
     rate_limit_reset_at: str | None
     temp_unschedulable_until: str | None
     group_ids: tuple[int, ...] = ()
+    concurrency: int = 0
+    current_concurrency: int = 0
 
 
 @dataclass(frozen=True)
@@ -166,6 +168,32 @@ class Sub2APIClient:
             return parsed
         raise RuntimeError(f"Unexpected response type from {method} {path}")
 
+    def _parse_account(self, item: dict[str, Any]) -> AccountInfo:
+        raw_gids = item.get("group_ids") or []
+        gids = tuple(int(g) for g in raw_gids if g is not None)
+        return AccountInfo(
+            id=int(item["id"]),
+            name=str(item.get("name") or f"account-{item['id']}"),
+            platform=str(item.get("platform") or "").lower(),
+            account_type=str(item.get("type") or ""),
+            status=str(item.get("status") or "").lower(),
+            schedulable=bool(item.get("schedulable", False)),
+            notes=str(item.get("notes") or ""),
+            error_message=str(item.get("error_message") or ""),
+            rate_limit_reset_at=item.get("rate_limit_reset_at"),
+            temp_unschedulable_until=item.get("temp_unschedulable_until"),
+            group_ids=gids,
+            concurrency=max(0, int(item.get("concurrency") or 0)),
+            current_concurrency=max(0, int(item.get("current_concurrency") or 0)),
+        )
+
+    def get_account(self, account_id: int) -> AccountInfo | None:
+        body = self._request_json("GET", f"/api/v1/admin/accounts/{int(account_id)}")
+        data = body.get("data")
+        if not isinstance(data, dict) or "id" not in data:
+            return None
+        return self._parse_account(data)
+
     def list_accounts(self, platform: str | None = None) -> list[AccountInfo]:
         accounts: list[AccountInfo] = []
         page = 1
@@ -183,23 +211,7 @@ class Sub2APIClient:
                 break
 
             for item in items:
-                raw_gids = item.get("group_ids") or []
-                gids = tuple(int(g) for g in raw_gids if g is not None)
-                accounts.append(
-                    AccountInfo(
-                        id=int(item["id"]),
-                        name=str(item.get("name") or f"account-{item['id']}"),
-                        platform=str(item.get("platform") or "").lower(),
-                        account_type=str(item.get("type") or ""),
-                        status=str(item.get("status") or "").lower(),
-                        schedulable=bool(item.get("schedulable", False)),
-                        notes=str(item.get("notes") or ""),
-                        error_message=str(item.get("error_message") or ""),
-                        rate_limit_reset_at=item.get("rate_limit_reset_at"),
-                        temp_unschedulable_until=item.get("temp_unschedulable_until"),
-                        group_ids=gids,
-                    )
-                )
+                accounts.append(self._parse_account(item))
 
             total = int(data.get("total") or len(accounts))
             if len(accounts) >= total or len(items) < page_size:

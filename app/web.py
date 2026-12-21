@@ -55,12 +55,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #1f2937; vertical-align: middle; overflow-wrap: anywhere; }
   th { color: #94a3b8; font-weight: 500; white-space: nowrap; }
   td.nowrap { white-space: nowrap; overflow-wrap: normal; }
-  th.col-account, td.col-account { width: 24%; }
-  th.col-sched, td.col-sched { width: 8%; }
-  th.col-score, td.col-score { width: 12%; }
-  th.col-latency, td.col-latency { width: 8%; }
-  th.col-time, td.col-time { width: 13%; }
-  th.col-result, td.col-result { width: 20%; }
+  th.col-account, td.col-account { width: 22%; }
+  th.col-sched, td.col-sched { width: 7%; }
+  th.col-conc, td.col-conc { width: 7%; }
+  th.col-score, td.col-score { width: 11%; }
+  th.col-latency, td.col-latency { width: 7%; }
+  th.col-time, td.col-time { width: 12%; }
+  th.col-result, td.col-result { width: 19%; }
   th.col-action, td.col-action { width: 15%; text-align: right; }
   .account-cell { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; cursor: pointer; }
   .account-id { flex-shrink: 0; font-weight: 700; color: #f8fafc; }
@@ -184,6 +185,7 @@ let groupDrafts = {};
 let lastModelOptionsKey = '';
 let pendingStarts = {}; // accountId -> { timer, countdownTimer, seconds, params }
 let activeTimers = {}; // accountId -> started unix seconds
+let accountBusyMap = {}; // accountId -> boolean
 
 function fmtElapsed(sec) {
   const s = Math.max(0, Math.floor(sec));
@@ -349,6 +351,18 @@ function renderSection(sec) {
       schedText = '排队中';
     }
     const schedHtml = `<span class="sched-dot"><span class="dot ${dotCls}"></span>${schedText}</span>`;
+    const concLimit = r.concurrency > 0 ? String(r.concurrency) : '不限';
+    const concCur = Number(r.current_concurrency || 0);
+    let concCls = 'muted-tag';
+    let concTitle = '当前空闲';
+    if (r.busy) {
+      concCls = 'warn';
+      concTitle = '并发已满，该账号正在使用中';
+    } else if (concCur > 0) {
+      concCls = 'wait';
+      concTitle = '当前有活跃请求';
+    }
+    const concHtml = `<span class="tag ${concCls}" title="${concTitle}">${concCur}/${concLimit}</span>`;
     const scorePart = r.last_score !== null && r.last_score !== undefined
       ? `<span class="${scoreClass(r.last_score)}">${r.last_score} 分</span>`
       : '';
@@ -378,6 +392,7 @@ function renderSection(sec) {
     return `<tr>
       <td class="col-account"><div class="account-cell" title="${esc(r.name)}（点击复制完整账号）" data-copy="${esc(r.name)}" onclick="copyAccountName(this.dataset.copy)"><span class="account-id">#${r.id}</span><span class="account-name">${esc(shortAccountName(r.name))}</span></div></td>
       <td class="col-sched nowrap">${schedHtml}</td>
+      <td class="col-conc nowrap">${concHtml}</td>
       <td class="col-score nowrap">${stateScoreHtml}</td>
       <td class="col-latency nowrap">${lat}</td>
       <td class="col-time nowrap">${lastTimeHtml}</td>
@@ -387,7 +402,7 @@ function renderSection(sec) {
         ${toggleBtn}
       </div></td>
     </tr>`;
-  }).join('') : '<tr><td colspan="7" class="muted">暂无账号</td></tr>';
+  }).join('') : '<tr><td colspan="8" class="muted">暂无账号</td></tr>';
 
   return `<div class="card">
     <div class="card-head">
@@ -402,7 +417,7 @@ function renderSection(sec) {
     <table>
       <thead>
         <tr>
-          <th class="col-account">账号</th><th class="col-sched">调度</th><th class="col-score">状态 / 得分</th><th class="col-latency">耗时</th><th class="col-time">上次检测时间</th><th class="col-result">最近结果</th><th class="col-action">操作</th>
+          <th class="col-account">账号</th><th class="col-sched">调度</th><th class="col-conc">并发</th><th class="col-score">状态 / 得分</th><th class="col-latency">耗时</th><th class="col-time">上次检测时间</th><th class="col-result">最近结果</th><th class="col-action">操作</th>
         </tr>
       </thead>
       <tbody>${bodyHtml}</tbody>
@@ -462,14 +477,17 @@ async function loadData(force = false) {
        ${dgPill}
        ${recPill}`;
     const nextTimers = {};
+    const nextBusy = {};
     (d.group_sections || []).forEach(sec => {
       (sec.accounts || []).forEach(r => {
+        nextBusy[String(r.id)] = !!r.busy;
         if (r.testing && r.testing_started_ts > 0) {
           nextTimers[String(r.id)] = r.testing_started_ts;
         }
       });
     });
     activeTimers = nextTimers;
+    accountBusyMap = nextBusy;
     document.getElementById('sections').innerHTML = (d.group_sections || []).map(renderSection).join('');
     tickLiveTimers();
   } catch (e) {
@@ -487,6 +505,10 @@ function chosenProbeParams() {
 
 function probeOne(id) {
   if (pendingStarts[id]) return;
+  if (accountBusyMap[String(id)]) {
+    toast(`账号 #${id}：该账号正在使用中，等释放后再测`);
+    return;
+  }
   const p = chosenProbeParams();
   const entry = { seconds: 3, params: p, timer: null, countdownTimer: null };
   pendingStarts[id] = entry;
@@ -501,12 +523,19 @@ function probeOne(id) {
   entry.timer = setTimeout(async () => {
     clearInterval(entry.countdownTimer);
     delete pendingStarts[id];
-    toast(`已提交账号 #${id} 测试（${p.model} · ${fmtLevel(p.level)} · ${fmtEffort(p.reasoning_effort)}）…`);
-    await fetch(`/api/accounts/${id}/probe`, {
+    const res = await fetch(`/api/accounts/${id}/probe`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(p),
     });
+    const d = await res.json();
+    if (d.busy) {
+      toast(`账号 #${id}：${d.error || '该账号正在使用中'}`);
+    } else if (d.enqueued) {
+      toast(`已提交账号 #${id} 测试（${p.model} · ${fmtLevel(p.level)} · ${fmtEffort(p.reasoning_effort)}）…`);
+    } else {
+      toast(`账号 #${id} 已在测试或排队中`);
+    }
     await loadData(true);
   }, 3000);
   loadData(true);
@@ -542,7 +571,11 @@ async function probeGroupOnce(gkey) {
     body: JSON.stringify({}),
   });
   const d = await res.json();
-  toast(`已按本组配置把 ${d.queued} 个账号加入测试队列`);
+  if (d.skipped_busy > 0) {
+    toast(`已将 ${d.queued} 个空闲账号加入测试队列（跳过 ${d.skipped_busy} 个正在使用中的账号）`);
+  } else {
+    toast(`已按本组配置把 ${d.queued} 个账号加入测试队列`);
+  }
   await loadData(true);
 }
 
@@ -703,13 +736,16 @@ def _make_handler(guard: AccountGuard):
                     return
                 if parts[3] == "probe-once":
                     body = _read_json_body(self)
-                    added = guard.enqueue_group_once(
+                    res_info = guard.enqueue_group_once(
                         gid,
                         model=body.get("model"),
                         level=body.get("level"),
                         reasoning_effort=body.get("reasoning_effort"),
                     )
-                    self._send_json(200, {"ok": True, "queued": added})
+                    self._send_json(
+                        200,
+                        {"ok": True, "queued": res_info["queued"], "skipped_busy": res_info["skipped_busy"]},
+                    )
                     return
 
             # /api/accounts/<id>/(probe|schedulable)
@@ -721,13 +757,17 @@ def _make_handler(guard: AccountGuard):
                     return
                 if parts[3] == "probe":
                     body = _read_json_body(self)
-                    enqueued = guard.enqueue_probe(
+                    enqueued, status = guard.enqueue_probe(
                         account_id,
                         model=body.get("model"),
                         level=body.get("level"),
                         reasoning_effort=body.get("reasoning_effort"),
+                        check_busy=True,
                     )
-                    self._send_json(200, {"ok": True, "enqueued": enqueued})
+                    if status == "busy":
+                        self._send_json(200, {"ok": False, "enqueued": False, "busy": True, "error": "该账号正在使用中"})
+                    else:
+                        self._send_json(200, {"ok": True, "enqueued": enqueued, "busy": False})
                     return
                 if parts[3] == "cancel":
                     status = guard.cancel_probe(account_id)

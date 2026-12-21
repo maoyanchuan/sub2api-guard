@@ -26,6 +26,16 @@ VALID_EFFORTS = ("low", "medium", "high", "xhigh")
 VALID_DOWNGRADE_ACTIONS = ("pause", "recheck_then_pause")
 AUTH_ERROR_KEYWORDS = ("401", "unauthorized", "invalid_api_key", "authentication", "token expired", "认证", "登录失效")
 RATE_LIMIT_KEYWORDS = ("限流", "rate limit", "rate_limit", "429", "quota", "overloaded", "过载")
+CONCURRENCY_CONFLICT_KEYWORDS = (
+    "concurrency",
+    "concurrent",
+    "并发",
+    "no available account",
+    "no available accounts",
+    "all accounts busy",
+    "account is busy",
+    "busy_conflict",
+)
 LEVEL_ZH = {"quick": "轻量", "standard": "标准", "full": "完整"}
 EFFORT_ZH = {"low": "低", "medium": "中", "high": "高", "xhigh": "超高"}
 
@@ -55,6 +65,11 @@ class ProbeJob:
     reasoning_effort: str
 
 
+def is_account_busy(acc: AccountInfo) -> bool:
+    """Return True when the account has reached its configured concurrency limit."""
+    return acc.concurrency > 0 and acc.current_concurrency >= acc.concurrency
+
+
 def classify_health_badge(
     *,
     rate_limited: bool,
@@ -70,6 +85,8 @@ def classify_health_badge(
     if not last_tested_at and not last_result:
         return {"label": "未测", "kind": "muted"}
     text = f"{last_verdict} {last_result}".lower()
+    if any(k in text for k in ("并发避让", "并发占用", "busy_conflict")):
+        return {"label": "并发避让", "kind": "muted"}
     if any(k in text for k in AUTH_ERROR_KEYWORDS):
         return {"label": "认证失效", "kind": "bad"}
     if any(k in text for k in RATE_LIMIT_KEYWORDS):
@@ -512,6 +529,33 @@ class AccountGuard:
                 return "dequeued"
         return "not_found"
 
+    def _fetch_live_account(self, account_id: int) -> AccountInfo | None:
+        getter = getattr(self.client, "get_account", None)
+        if callable(getter):
+            try:
+                return getter(account_id)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            for acc in self.list_target_accounts():
+                if acc.id == account_id:
+                    return acc
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    def _is_concurrency_conflict(self, acc: AccountInfo, res: CcfpResult) -> bool:
+        if res.ok:
+            return False
+        err_text = f"{res.verdict or ''} {res.error or ''}".lower()
+        if any(k in err_text for k in CONCURRENCY_CONFLICT_KEYWORDS):
+            return True
+        if res.rate_limited or any(k in err_text for k in ("overloaded", "capacity", "503", "过载")):
+            live = self._fetch_live_account(acc.id)
+            if live is not None and is_account_busy(live):
+                return True
+        return False
+
     def run_single_probe(
         self,
         acc: AccountInfo,
@@ -553,6 +597,26 @@ class AccountGuard:
                         "verdict": "cancelled",
                         "latency_seconds": res.elapsed_seconds,
                         "reason": "已手动终止测试",
+                        "fail_streak": st["fail_streak"],
+                    }
+
+                if self._is_concurrency_conflict(acc, res):
+                    st["last_test_ts"] = now_ts
+                    st["last_tested_at"] = _now_iso()
+                    st["last_latency"] = res.elapsed_seconds
+                    st["last_verdict"] = "busy_conflict"
+                    st["last_result"] = f"并发占用自动避让（耗时 {res.elapsed_seconds}s，未计入异常）"
+                    self.state.save()
+                    logger.info("Probe skipped due to concurrency conflict for account %s (%s)", acc.id, acc.name)
+                    return {
+                        "account_id": acc.id,
+                        "name": acc.name,
+                        "ok": False,
+                        "busy_conflict": True,
+                        "score": st.get("last_score"),
+                        "verdict": "busy_conflict",
+                        "latency_seconds": res.elapsed_seconds,
+                        "reason": "并发占用自动避让",
                         "fail_streak": st["fail_streak"],
                     }
 
@@ -680,18 +744,23 @@ class AccountGuard:
         model: str | None = None,
         level: str | None = None,
         reasoning_effort: str | None = None,
-    ) -> bool:
+        check_busy: bool = False,
+    ) -> tuple[bool, str]:
+        if check_busy:
+            live = self._fetch_live_account(account_id)
+            if live is not None and is_account_busy(live):
+                return False, "busy"
         settings = self.effective_settings()
         use_model = (model or "").strip() or settings["model"]
         use_level = level if level in VALID_LEVELS else settings["ccfp_level"]
         use_effort = reasoning_effort if reasoning_effort in VALID_EFFORTS else settings["ccfp_reasoning_effort"]
         with self._queue_lock:
             if account_id == self._current_account_id or any(j.account_id == account_id for j in self._queue):
-                return False
+                return False, "duplicate"
             self._queue.append(
                 ProbeJob(account_id=account_id, model=use_model, level=use_level, reasoning_effort=use_effort)
             )
-            return True
+            return True, "queued"
 
     def enqueue_group_once(
         self,
@@ -699,7 +768,7 @@ class AccountGuard:
         model: str | None = None,
         level: str | None = None,
         reasoning_effort: str | None = None,
-    ) -> int:
+    ) -> dict[str, int]:
         gs = self.effective_group_settings(group_id)
         use_model = (model or "").strip() or gs["model"]
         use_level = level if level in VALID_LEVELS else gs["level"]
@@ -707,10 +776,15 @@ class AccountGuard:
         groups_map = self.list_groups_map()
         accounts = self.list_target_accounts()
         added = 0
+        skipped_busy = 0
         for acc in self._accounts_in_section(accounts, groups_map, group_id):
-            if self.enqueue_probe(acc.id, model=use_model, level=use_level, reasoning_effort=use_effort):
+            if is_account_busy(acc):
+                skipped_busy += 1
+                continue
+            ok, _ = self.enqueue_probe(acc.id, model=use_model, level=use_level, reasoning_effort=use_effort)
+            if ok:
                 added += 1
-        return added
+        return {"queued": added, "skipped_busy": skipped_busy}
 
     def process_next_queued_probe(self) -> dict[str, Any] | None:
         with self._queue_lock:
@@ -722,6 +796,9 @@ class AccountGuard:
         target = next((a for a in accounts if a.id == job.account_id), None)
         if target is None:
             return None
+        if is_account_busy(target):
+            logger.info("Skip queued probe for account %s (%s): account is currently in use (%d/%d)", target.id, target.name, target.current_concurrency, target.concurrency)
+            return {"account_id": target.id, "name": target.name, "ok": False, "busy": True, "reason": "该账号正在使用中"}
         return self.run_single_probe(
             target,
             accounts,
@@ -758,6 +835,8 @@ class AccountGuard:
 
             if settings["auto_recover"]:
                 for acc in sec_accounts:
+                    if is_account_busy(acc):
+                        continue
                     st = self.state.account_state(acc.id)
                     if st.get("paused_by_guard") and (now_ts - float(st.get("last_test_ts") or 0.0)) >= recover_sec:
                         last_map[gkey] = now_ts
@@ -771,13 +850,30 @@ class AccountGuard:
                             reasoning_effort=gs["reasoning_effort"],
                         )
 
-            candidates = [acc for acc in sec_accounts if acc.schedulable]
-            if not candidates:
+            schedulable_accounts = [acc for acc in sec_accounts if acc.schedulable]
+            if not schedulable_accounts:
                 continue
 
-            idx = int(rr_map.get(gkey) or 0) % len(candidates)
-            chosen = candidates[idx]
-            rr_map[gkey] = (idx + 1) % len(candidates)
+            # Round-robin starting from saved cursor, skipping any account currently in use
+            total_sched = len(schedulable_accounts)
+            start_idx = int(rr_map.get(gkey) or 0) % total_sched
+            chosen: AccountInfo | None = None
+            next_idx = start_idx
+            for offset in range(total_sched):
+                idx = (start_idx + offset) % total_sched
+                cand = schedulable_accounts[idx]
+                if not is_account_busy(cand):
+                    chosen = cand
+                    next_idx = (idx + 1) % total_sched
+                    break
+
+            if chosen is None:
+                # All schedulable accounts are busy right now; back off briefly (30s) without consuming the full interval
+                last_map[gkey] = now_ts - interval_sec + 30
+                logger.info("Group %s auto-probe deferred: all %d schedulable accounts are busy", gkey, total_sched)
+                continue
+
+            rr_map[gkey] = next_idx
             last_map[gkey] = now_ts
             return self.run_single_probe(
                 chosen,
@@ -852,6 +948,9 @@ class AccountGuard:
                 "name": acc.name,
                 "status": acc.status,
                 "schedulable": acc.schedulable,
+                "concurrency": acc.concurrency,
+                "current_concurrency": acc.current_concurrency,
+                "busy": is_account_busy(acc),
                 "rate_limited": rate_limited,
                 "health_label": health["label"],
                 "health_kind": health["kind"],

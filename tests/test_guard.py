@@ -18,6 +18,9 @@ class FakeClient:
     def list_accounts(self, platform: str | None = None) -> list[AccountInfo]:
         return list(self.accounts)
 
+    def get_account(self, account_id: int) -> AccountInfo | None:
+        return next((a for a in self.accounts if a.id == account_id), None)
+
     def list_groups(self) -> list[GroupInfo]:
         return list(self.groups)
 
@@ -31,7 +34,14 @@ class FakeClient:
         self.note_calls.append((account_id, notes))
 
 
-def _acc(acc_id: int, group_ids: tuple[int, ...] = (2,), schedulable: bool = True, notes: str = "") -> AccountInfo:
+def _acc(
+    acc_id: int,
+    group_ids: tuple[int, ...] = (2,),
+    schedulable: bool = True,
+    notes: str = "",
+    concurrency: int = 0,
+    current_concurrency: int = 0,
+) -> AccountInfo:
     return AccountInfo(
         id=acc_id,
         name=f"acct-{acc_id}",
@@ -44,6 +54,8 @@ def _acc(acc_id: int, group_ids: tuple[int, ...] = (2,), schedulable: bool = Tru
         rate_limit_reset_at=None,
         temp_unschedulable_until=None,
         group_ids=group_ids,
+        concurrency=concurrency,
+        current_concurrency=current_concurrency,
     )
 
 
@@ -148,6 +160,46 @@ class GuardTest(unittest.TestCase):
         self.assertIsNotNone(res)
         self.assertTrue(res["ok"])
         self.assertEqual(client.sched_calls, [(1, False), (1, True)])
+
+    def test_auto_probe_skips_busy_account_and_picks_idle(self) -> None:
+        accounts = [
+            _acc(1, (2,), concurrency=1, current_concurrency=1),
+            _acc(2, (2,), concurrency=1, current_concurrency=0),
+        ]
+        client = FakeClient(accounts, self.groups)
+        ok_res = CcfpResult(ok=True, score=100, verdict="ok", elapsed_seconds=10.0, error="", rate_limited=False, summary="", raw={})
+        guard = AccountGuard(Config(dry_run=False), client, StateStore(self.state_path), probe_runner=lambda *_: ok_res)
+        guard.set_group_auto_enabled(2, True)
+
+        res = guard.run_due_group_auto_probes(now_ts=10000.0)
+        self.assertIsNotNone(res)
+        self.assertEqual(res["account_id"], 2)
+
+    def test_manual_probe_rejects_busy_account_and_group_once_skips_busy(self) -> None:
+        accounts = [
+            _acc(1, (2,), concurrency=1, current_concurrency=1),
+            _acc(2, (2,), concurrency=1, current_concurrency=0),
+        ]
+        client = FakeClient(accounts, self.groups)
+        guard = AccountGuard(Config(dry_run=False), client, StateStore(self.state_path))
+
+        ok, status = guard.enqueue_probe(1, check_busy=True)
+        self.assertFalse(ok)
+        self.assertEqual(status, "busy")
+
+        info = guard.enqueue_group_once(2)
+        self.assertEqual(info, {"queued": 1, "skipped_busy": 1})
+
+    def test_mid_probe_concurrency_conflict_does_not_pause_or_count_fail(self) -> None:
+        accounts = [_acc(1, (2,), concurrency=1, current_concurrency=1), _acc(2, (2,)), _acc(3, (2,))]
+        client = FakeClient(accounts, self.groups)
+        conflict = CcfpResult(ok=False, score=None, verdict="error", elapsed_seconds=3.0, error="no available accounts (concurrency full)", rate_limited=True, summary="", raw={})
+        guard = AccountGuard(Config(dry_run=False, min_active_accounts=1), client, StateStore(self.state_path), probe_runner=lambda *_: conflict)
+
+        res = guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=100.0)
+        self.assertTrue(res.get("busy_conflict"))
+        self.assertEqual(res["fail_streak"], 0)
+        self.assertEqual(client.sched_calls, [])
 
     def test_cooldown_group_probe_does_not_pause_primary(self) -> None:
         accounts = [_acc(4, (3,)), _acc(11, (2,))]
