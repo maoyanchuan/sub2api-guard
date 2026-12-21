@@ -10,6 +10,7 @@ import time
 from app.client import Sub2APIClient
 from app.config import Config
 from app.guard import AccountGuard, StateStore
+from app.web import start_web_server
 
 
 def _setup_logging() -> None:
@@ -49,26 +50,25 @@ def main() -> int:
     guard = AccountGuard(cfg, client, state)
 
     logging.info(
-        "sub2api-guard started | base_url=%s | platforms=%s | interval=%ss | dry_run=%s | min_active=%d | auto_recover=%s",
+        "sub2api-guard started | base_url=%s | model=%s | interval=%ss | dry_run=%s | min_active=%d | web=%s:%d",
         cfg.base_url,
-        ",".join(cfg.target_platforms) or "all",
+        cfg.test_model_id,
         cfg.check_interval_seconds,
         cfg.dry_run,
         cfg.min_active_accounts,
-        cfg.auto_recover,
+        cfg.web_host if cfg.web_enabled else "off",
+        cfg.web_port,
     )
 
     if args.account_id is not None:
-        accounts = guard.list_target_accounts()
-        target = next((a for a in accounts if a.id == args.account_id), None)
+        groups_map = guard.list_groups_map()
+        all_accounts = client.list_accounts()
+        target = next((a for a in all_accounts if a.id == args.account_id), None)
         if target is None:
-            all_accounts = client.list_accounts()
-            target = next((a for a in all_accounts if a.id == args.account_id), None)
-            if target is None:
-                logging.error("Account ID %s not found.", args.account_id)
-                return 1
-            accounts = all_accounts
-        guard.run_single_probe(target, accounts, time.time())
+            logging.error("Account ID %s not found.", args.account_id)
+            return 1
+        result = guard.run_single_probe(target, all_accounts, groups_map, time.time())
+        logging.info("Single probe result: %s", result)
         return 0
 
     if args.once:
@@ -76,11 +76,19 @@ def main() -> int:
         guard.run_next_round_robin_probe(time.time())
         return 0
 
+    if cfg.web_enabled:
+        start_web_server(guard, cfg.web_host, cfg.web_port)
+        logging.info("Chinese web panel listening on http://%s:%d", cfg.web_host, cfg.web_port)
+
     last_status_scan = 0.0
     last_probe = 0.0
     while True:
         now_ts = time.time()
         try:
+            # Manual button clicks from the web panel are processed first
+            queued_res = guard.process_next_queued_probe()
+            if queued_res is not None:
+                continue
             if now_ts - last_status_scan >= cfg.status_scan_seconds:
                 guard.scan_status_only()
                 last_status_scan = now_ts
@@ -89,7 +97,7 @@ def main() -> int:
                 last_probe = now_ts
         except Exception as exc:  # noqa: BLE001
             logging.exception("Guard cycle error: %s", exc)
-        time.sleep(5)
+        time.sleep(2)
 
 
 if __name__ == "__main__":

@@ -27,6 +27,15 @@ class AccountInfo:
     error_message: str
     rate_limit_reset_at: str | None
     temp_unschedulable_until: str | None
+    group_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class GroupInfo:
+    id: int
+    name: str
+    platform: str
+    status: str
 
 
 @dataclass(frozen=True)
@@ -174,6 +183,8 @@ class Sub2APIClient:
                 break
 
             for item in items:
+                raw_gids = item.get("group_ids") or []
+                gids = tuple(int(g) for g in raw_gids if g is not None)
                 accounts.append(
                     AccountInfo(
                         id=int(item["id"]),
@@ -186,6 +197,7 @@ class Sub2APIClient:
                         error_message=str(item.get("error_message") or ""),
                         rate_limit_reset_at=item.get("rate_limit_reset_at"),
                         temp_unschedulable_until=item.get("temp_unschedulable_until"),
+                        group_ids=gids,
                     )
                 )
 
@@ -209,6 +221,76 @@ class Sub2APIClient:
             f"/api/v1/admin/accounts/{account_id}",
             payload={"notes": notes},
         )
+
+    def set_group_ids(self, account_id: int, group_ids: list[int]) -> None:
+        self._request_json(
+            "PUT",
+            f"/api/v1/admin/accounts/{account_id}",
+            payload={"group_ids": [int(g) for g in group_ids]},
+        )
+
+    def list_groups(self) -> list[GroupInfo]:
+        body = self._request_json("GET", "/api/v1/admin/groups?page=1&page_size=100")
+        items = (body.get("data") or {}).get("items") or []
+        return [
+            GroupInfo(
+                id=int(g["id"]),
+                name=str(g.get("name") or f"group-{g['id']}"),
+                platform=str(g.get("platform") or "").lower(),
+                status=str(g.get("status") or "").lower(),
+            )
+            for g in items
+        ]
+
+    def ensure_probe_group(self, name: str = "guard-probe", platform: str = "openai") -> GroupInfo:
+        for g in self.list_groups():
+            if g.name == name and g.platform == platform.lower():
+                if g.status != "active":
+                    self._request_json("PUT", f"/api/v1/admin/groups/{g.id}", payload={"status": "active"})
+                    return GroupInfo(id=g.id, name=g.name, platform=g.platform, status="active")
+                return g
+        body = self._request_json(
+            "POST",
+            "/api/v1/admin/groups",
+            payload={
+                "name": name,
+                "description": "sub2api-guard 专用单号测智商分组（请勿手动添加账号）",
+                "platform": platform.lower(),
+                "rate_multiplier": 1,
+                "is_exclusive": True,
+                "subscription_type": "standard",
+            },
+        )
+        data = body.get("data") or {}
+        return GroupInfo(
+            id=int(data["id"]),
+            name=str(data.get("name") or name),
+            platform=str(data.get("platform") or platform).lower(),
+            status=str(data.get("status") or "active").lower(),
+        )
+
+    def ensure_probe_api_key(self, name: str, group_id: int) -> tuple[int, str]:
+        body = self._request_json("GET", "/api/v1/keys?page=1&page_size=100")
+        items = (body.get("data") or {}).get("items") or []
+        for item in items:
+            if str(item.get("name") or "") == name:
+                key_id = int(item["id"])
+                key_val = str(item.get("key") or "")
+                if key_val:
+                    if item.get("group_id") != group_id:
+                        self._request_json("PUT", f"/api/v1/keys/{key_id}", payload={"group_id": group_id})
+                    return key_id, key_val
+        created = self._request_json(
+            "POST",
+            "/api/v1/keys",
+            payload={"name": name, "group_id": int(group_id)},
+        )
+        data = created.get("data") or {}
+        key_id = int(data["id"])
+        key_val = str(data.get("key") or "")
+        if not key_val:
+            raise RuntimeError("Created probe API key did not return key value")
+        return key_id, key_val
 
     def get_today_stats(self, account_id: int) -> dict[str, Any]:
         body = self._request_json("GET", f"/api/v1/admin/accounts/{account_id}/today-stats")

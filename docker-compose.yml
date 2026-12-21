@@ -1,10 +1,13 @@
 services:
   sub2api-guard:
     build: .
+    image: sub2api-guard:latest
     container_name: sub2api-guard
     restart: unless-stopped
     env_file:
       - .env
+    ports:
+      - "8090:8090"
     volumes:
       - ./state:/data
     networks:

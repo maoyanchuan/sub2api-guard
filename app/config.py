@@ -38,10 +38,16 @@ class Config:
     admin_password: str = ""
     target_platforms: tuple[str, ...] = ("openai",)
     target_account_ids: tuple[int, ...] = field(default_factory=tuple)
-    test_model_id: str = ""
+    test_model_id: str = "gpt-6.3-astra"
+    probe_group_name: str = "guard-probe"
+    probe_api_key_name: str = "sub2api-guard-probe"
+    ccfp_dir: str = "/opt/ccfingerprint"
+    ccfp_level: str = "quick"
+    ccfp_reasoning_effort: str = "high"
+    ccfp_concurrency: int = 1
     check_interval_seconds: int = 1800
     status_scan_seconds: int = 120
-    test_timeout_seconds: int = 90
+    test_timeout_seconds: int = 180
     slow_threshold_seconds: int = 60
     iq_pass_score: int = 75
     fail_streak_to_pause: int = 2
@@ -51,6 +57,9 @@ class Config:
     update_account_notes: bool = True
     dry_run: bool = True
     state_file: str = "/data/state.json"
+    web_enabled: bool = True
+    web_host: str = "0.0.0.0"
+    web_port: int = 8090
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -62,10 +71,16 @@ class Config:
             admin_password=os.getenv("SUB2API_ADMIN_PASSWORD", "").strip(),
             target_platforms=platforms,
             target_account_ids=_parse_int_csv(os.getenv("TARGET_ACCOUNT_IDS", "")),
-            test_model_id=os.getenv("TEST_MODEL_ID", "").strip(),
+            test_model_id=os.getenv("TEST_MODEL_ID", "gpt-6.3-astra").strip() or "gpt-6.3-astra",
+            probe_group_name=os.getenv("PROBE_GROUP_NAME", "guard-probe").strip() or "guard-probe",
+            probe_api_key_name=os.getenv("PROBE_API_KEY_NAME", "sub2api-guard-probe").strip() or "sub2api-guard-probe",
+            ccfp_dir=os.getenv("CCFP_DIR", "/opt/ccfingerprint").strip() or "/opt/ccfingerprint",
+            ccfp_level=os.getenv("CCFP_LEVEL", "quick").strip() or "quick",
+            ccfp_reasoning_effort=os.getenv("CCFP_REASONING_EFFORT", "high").strip(),
+            ccfp_concurrency=_parse_int(os.getenv("CCFP_CONCURRENCY"), 1, 1),
             check_interval_seconds=_parse_int(os.getenv("CHECK_INTERVAL_SECONDS"), 1800, 30),
             status_scan_seconds=_parse_int(os.getenv("STATUS_SCAN_SECONDS"), 120, 15),
-            test_timeout_seconds=_parse_int(os.getenv("TEST_TIMEOUT_SECONDS"), 90, 10),
+            test_timeout_seconds=_parse_int(os.getenv("TEST_TIMEOUT_SECONDS"), 180, 30),
             slow_threshold_seconds=_parse_int(os.getenv("SLOW_THRESHOLD_SECONDS"), 60, 5),
             iq_pass_score=_parse_int(os.getenv("IQ_PASS_SCORE"), 75, 1),
             fail_streak_to_pause=_parse_int(os.getenv("FAIL_STREAK_TO_PAUSE"), 2, 1),
@@ -75,4 +90,7 @@ class Config:
             update_account_notes=_parse_bool(os.getenv("UPDATE_ACCOUNT_NOTES"), True),
             dry_run=_parse_bool(os.getenv("DRY_RUN"), True),
             state_file=os.getenv("STATE_FILE", "/data/state.json").strip() or "/data/state.json",
+            web_enabled=_parse_bool(os.getenv("WEB_ENABLED"), True),
+            web_host=os.getenv("WEB_HOST", "0.0.0.0").strip() or "0.0.0.0",
+            web_port=_parse_int(os.getenv("WEB_PORT"), 8090, 1),
         )
