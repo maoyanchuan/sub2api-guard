@@ -50,6 +50,7 @@ class Config:
     test_timeout_seconds: int = 180
     slow_threshold_seconds: int = 60
     iq_pass_score: int = 75
+    downgrade_action: str = "pause"
     fail_streak_to_pause: int = 2
     min_active_accounts: int = 2
     auto_recover: bool = False
@@ -84,6 +85,7 @@ class Config:
             test_timeout_seconds=_parse_int(os.getenv("TEST_TIMEOUT_SECONDS"), 180, 30),
             slow_threshold_seconds=_parse_int(os.getenv("SLOW_THRESHOLD_SECONDS"), 60, 5),
             iq_pass_score=_parse_int(os.getenv("IQ_PASS_SCORE"), 75, 1),
+            downgrade_action=(os.getenv("DOWNGRADE_ACTION", "pause").strip() or "pause"),
             fail_streak_to_pause=_parse_int(os.getenv("FAIL_STREAK_TO_PAUSE"), 2, 1),
             min_active_accounts=_parse_int(os.getenv("MIN_ACTIVE_ACCOUNTS"), 2, 0),
             auto_recover=_parse_bool(os.getenv("AUTO_RECOVER"), False),

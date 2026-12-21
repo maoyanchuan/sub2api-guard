@@ -23,6 +23,9 @@ logger = logging.getLogger("sub2api-guard")
 GUARD_TAG_RE = re.compile(r"\n?\[sub2api-guard\][^\n]*$")
 VALID_LEVELS = ("quick", "standard", "full")
 VALID_EFFORTS = ("low", "medium", "high", "xhigh")
+VALID_DOWNGRADE_ACTIONS = ("pause", "recheck_then_pause")
+AUTH_ERROR_KEYWORDS = ("401", "unauthorized", "invalid_api_key", "authentication", "token expired", "认证", "登录失效")
+RATE_LIMIT_KEYWORDS = ("限流", "rate limit", "rate_limit", "429", "quota", "overloaded", "过载")
 LEVEL_ZH = {"quick": "轻量", "standard": "标准", "full": "完整"}
 EFFORT_ZH = {"low": "低", "medium": "中", "high": "高", "xhigh": "超高"}
 
@@ -67,9 +70,9 @@ def classify_health_badge(
     if not last_tested_at and not last_result:
         return {"label": "未测", "kind": "muted"}
     text = f"{last_verdict} {last_result}".lower()
-    if any(k in text for k in ("401", "unauthorized", "invalid_api_key", "authentication", "token expired", "认证", "登录失效")):
+    if any(k in text for k in AUTH_ERROR_KEYWORDS):
         return {"label": "认证失效", "kind": "bad"}
-    if any(k in text for k in ("限流", "rate limit", "rate_limit", "429", "quota", "overloaded", "过载")):
+    if any(k in text for k in RATE_LIMIT_KEYWORDS):
         return {"label": "限流", "kind": "bad"}
     if any(k in text for k in ("超时", "timeout", "timed out")):
         return {"label": "超时", "kind": "warn"}
@@ -183,12 +186,16 @@ class AccountGuard:
         effort = str(saved.get("ccfp_reasoning_effort") or self.config.ccfp_reasoning_effort)
         if effort not in VALID_EFFORTS:
             effort = "high"
+        downgrade_action = str(saved.get("downgrade_action") or self.config.downgrade_action)
+        if downgrade_action not in VALID_DOWNGRADE_ACTIONS:
+            downgrade_action = "pause"
         return {
             "dry_run": bool(saved["dry_run"]) if "dry_run" in saved else self.config.dry_run,
             "auto_recover": bool(saved["auto_recover"]) if "auto_recover" in saved else self.config.auto_recover,
             "recover_cooldown_hours": float(saved.get("recover_cooldown_hours", round(self.config.recover_interval_seconds / 3600, 2))),
             "check_interval_minutes": int(saved.get("check_interval_minutes", max(1, round(self.config.check_interval_seconds / 60)))),
             "iq_pass_score": int(saved.get("iq_pass_score", self.config.iq_pass_score)),
+            "downgrade_action": downgrade_action,
             "fail_streak_to_pause": int(saved.get("fail_streak_to_pause", self.config.fail_streak_to_pause)),
             "min_active_accounts": int(saved.get("min_active_accounts", self.config.min_active_accounts)),
             "model": str(saved.get("model") or self.config.test_model_id).strip() or self.config.test_model_id,
@@ -210,6 +217,8 @@ class AccountGuard:
             saved["check_interval_minutes"] = mins
         if "iq_pass_score" in patch:
             saved["iq_pass_score"] = max(1, min(100, int(patch["iq_pass_score"])))
+        if "downgrade_action" in patch and str(patch["downgrade_action"]) in VALID_DOWNGRADE_ACTIONS:
+            saved["downgrade_action"] = str(patch["downgrade_action"])
         if "fail_streak_to_pause" in patch:
             saved["fail_streak_to_pause"] = max(1, min(10, int(patch["fail_streak_to_pause"])))
         if "min_active_accounts" in patch:
@@ -558,18 +567,27 @@ class AccountGuard:
                 is_primary = self._is_in_active_group(acc, groups_map)
                 failure_reason = ""
                 verdict_low = (res.verdict or "").lower()
+                err_text = f"{res.verdict or ''} {res.error or ''}".lower()
+                is_rate_limited = bool(res.rate_limited) or any(k in err_text for k in RATE_LIMIT_KEYWORDS)
+                is_auth_error = any(k in err_text for k in AUTH_ERROR_KEYWORDS)
+                is_downgraded = False
                 scale = {"quick": 4, "standard": 8, "full": 15}.get(use_level, 4)
 
                 if not res.ok:
-                    if res.rate_limited:
+                    if is_rate_limited:
                         failure_reason = f"上游限流/过载（耗时 {res.elapsed_seconds}s）"
+                    elif is_auth_error:
+                        short_err = (res.error or "认证失效").replace("\n", " ")[:80]
+                        failure_reason = f"认证失效/401：{short_err}"
                     else:
                         short_err = (res.error or "测智商失败").replace("\n", " ")[:100]
                         failure_reason = f"测试失败：{short_err}"
                 else:
                     if verdict_low in {"downgraded", "downgrade"}:
+                        is_downgraded = True
                         failure_reason = f"疑似降智（得分 {res.score}，判定：{res.verdict}，耗时 {res.elapsed_seconds}s）"
                     elif res.score is not None and res.score < settings["iq_pass_score"]:
+                        is_downgraded = True
                         failure_reason = f"测智商未达标（得分 {res.score} < {settings['iq_pass_score']}，耗时 {res.elapsed_seconds}s）"
                     elif res.elapsed_seconds > self.config.slow_threshold_seconds * scale:
                         failure_reason = f"整体响应明显偏慢（总耗时 {res.elapsed_seconds}s，得分 {res.score}）"
@@ -588,8 +606,27 @@ class AccountGuard:
                         settings["fail_streak_to_pause"],
                         failure_reason,
                     )
-                    if is_primary and (res.rate_limited or st["fail_streak"] >= settings["fail_streak_to_pause"]):
-                        self._pause_account(acc, failure_reason, all_accounts, groups_map)
+                    if is_primary:
+                        if is_rate_limited or is_auth_error:
+                            if acc.schedulable:
+                                self._pause_account(acc, failure_reason, all_accounts, groups_map)
+                        elif is_downgraded:
+                            if (
+                                settings["downgrade_action"] == "recheck_then_pause"
+                                and acc.schedulable
+                                and st["fail_streak"] == 1
+                            ):
+                                if self.enqueue_probe_front(
+                                    acc.id,
+                                    model=use_model,
+                                    level=use_level,
+                                    reasoning_effort=use_effort,
+                                ):
+                                    st["last_result"] = f"{failure_reason}；已加入即时复测确认"
+                            elif acc.schedulable:
+                                self._pause_account(acc, failure_reason, all_accounts, groups_map)
+                        elif acc.schedulable and st["fail_streak"] >= settings["fail_streak_to_pause"]:
+                            self._pause_account(acc, failure_reason, all_accounts, groups_map)
                 else:
                     st["fail_streak"] = 0
                     detail = f"正常 | 得分 {res.score}，耗时 {res.elapsed_seconds}s（模型：{use_model}，档位：{LEVEL_ZH.get(use_level, use_level)}，推理：{EFFORT_ZH.get(use_effort, use_effort)}）"
@@ -616,6 +653,26 @@ class AccountGuard:
                 self._current_account_id = None
                 self._current_started_ts = 0.0
                 self._current_cancel_event = None
+
+    def enqueue_probe_front(
+        self,
+        account_id: int,
+        model: str | None = None,
+        level: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> bool:
+        """Insert a high-priority recheck at the front of the queue (callable from an active probe)."""
+        settings = self.effective_settings()
+        use_model = (model or "").strip() or settings["model"]
+        use_level = level if level in VALID_LEVELS else settings["ccfp_level"]
+        use_effort = reasoning_effort if reasoning_effort in VALID_EFFORTS else settings["ccfp_reasoning_effort"]
+        with self._queue_lock:
+            if any(j.account_id == account_id for j in self._queue):
+                return False
+            self._queue.appendleft(
+                ProbeJob(account_id=account_id, model=use_model, level=use_level, reasoning_effort=use_effort)
+            )
+            return True
 
     def enqueue_probe(
         self,
@@ -753,6 +810,9 @@ class AccountGuard:
         grouped: dict[int, list[dict[str, Any]]] = {}
         ungrouped_rows: list[dict[str, Any]] = []
 
+        now_ts = time.time()
+        recover_sec = settings["recover_cooldown_hours"] * 3600
+
         for acc in accounts:
             st = self.state.account_state(acc.id)
             visible_gids = [gid for gid in acc.group_ids if gid != probe_gid and gid in groups_map]
@@ -765,6 +825,28 @@ class AccountGuard:
                 last_tested_at=st.get("last_tested_at") or "",
                 pass_score=settings["iq_pass_score"],
             )
+            recover_hint = ""
+            if bool(st.get("paused_by_guard")) and not acc.schedulable:
+                if settings["auto_recover"]:
+                    in_auto_group = (
+                        any(self.is_group_auto_enabled(gid) for gid in visible_gids)
+                        if visible_gids
+                        else self.is_group_auto_enabled(None)
+                    )
+                    if in_auto_group:
+                        last_ts = float(st.get("last_test_ts") or 0.0)
+                        remaining = max(0.0, (last_ts + recover_sec) - now_ts)
+                        if remaining <= 0:
+                            recover_hint = "冷却已满，下次轮巡将优先复测，通过后自动恢复"
+                        elif remaining < 3600:
+                            recover_hint = f"约 {max(1, round(remaining / 60))} 分钟后自动复测，通过后自动恢复"
+                        else:
+                            hrs = f"{remaining / 3600:.1f}".rstrip("0").rstrip(".")
+                            recover_hint = f"约 {hrs} 小时后自动复测，通过后自动恢复"
+                    else:
+                        recover_hint = "已开自动复测，但本组未开定时轮巡，暂不会自动复测"
+                else:
+                    recover_hint = "已自动暂停（未开自动复测，需手动测试或恢复调度）"
             row = {
                 "id": acc.id,
                 "name": acc.name,
@@ -778,6 +860,7 @@ class AccountGuard:
                 "last_latency": st.get("last_latency"),
                 "last_verdict": st.get("last_verdict") or "",
                 "last_result": st.get("last_result") or "",
+                "recover_hint": recover_hint,
                 "last_level": st.get("last_level") or "",
                 "last_tested_at": st.get("last_tested_at") or "",
                 "last_test_ts": float(st.get("last_test_ts") or 0.0),

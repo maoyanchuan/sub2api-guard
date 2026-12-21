@@ -74,21 +74,80 @@ class GuardTest(unittest.TestCase):
         note2 = merge_guard_note(note1, "2026-12-22 02:30:00 复测恢复：得分 100")
         self.assertEqual(note2, "主力账号\n[sub2api-guard] 2026-12-22 02:30:00 复测恢复：得分 100")
 
-    def test_two_consecutive_low_scores_pause_primary_account(self) -> None:
+    def test_downgrade_pauses_immediately_by_default(self) -> None:
         accounts = [_acc(1, (2,), notes="主力"), _acc(2, (2,)), _acc(3, (2,))]
         client = FakeClient(accounts, self.groups)
         bad = CcfpResult(ok=True, score=40, verdict="downgraded", elapsed_seconds=15.0, error="", rate_limited=False, summary="", raw={})
-        cfg = Config(dry_run=False, fail_streak_to_pause=2, min_active_accounts=1, iq_pass_score=75)
+        cfg = Config(dry_run=False, downgrade_action="pause", fail_streak_to_pause=2, min_active_accounts=1, iq_pass_score=75)
+        guard = AccountGuard(cfg, client, StateStore(self.state_path), probe_runner=lambda *_: bad)
+
+        r1 = guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=100.0)
+        self.assertFalse(r1["ok"])
+        self.assertEqual(client.sched_calls, [(1, False)])
+        self.assertTrue(client.note_calls[0][1].startswith("主力\n[sub2api-guard]"))
+
+    def test_auth_401_pauses_immediately(self) -> None:
+        accounts = [_acc(1, (2,)), _acc(2, (2,)), _acc(3, (2,))]
+        client = FakeClient(accounts, self.groups)
+        auth_err = CcfpResult(ok=False, score=None, verdict="error", elapsed_seconds=1.5, error="HTTP 401 unauthorized", rate_limited=False, summary="", raw={})
+        cfg = Config(dry_run=False, downgrade_action="recheck_then_pause", fail_streak_to_pause=3, min_active_accounts=1)
+        guard = AccountGuard(cfg, client, StateStore(self.state_path), probe_runner=lambda *_: auth_err)
+
+        r1 = guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=100.0)
+        self.assertFalse(r1["ok"])
+        self.assertEqual(client.sched_calls, [(1, False)])
+
+    def test_downgrade_recheck_mode_queues_immediate_recheck_then_pauses(self) -> None:
+        accounts = [_acc(1, (2,), notes="主力"), _acc(2, (2,)), _acc(3, (2,))]
+        client = FakeClient(accounts, self.groups)
+        bad = CcfpResult(ok=True, score=40, verdict="downgraded", elapsed_seconds=15.0, error="", rate_limited=False, summary="", raw={})
+        cfg = Config(dry_run=False, downgrade_action="recheck_then_pause", fail_streak_to_pause=2, min_active_accounts=1, iq_pass_score=75)
         guard = AccountGuard(cfg, client, StateStore(self.state_path), probe_runner=lambda *_: bad)
 
         r1 = guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=100.0)
         self.assertFalse(r1["ok"])
         self.assertEqual(client.sched_calls, [])
+        self.assertEqual([j.account_id for j in guard._queue], [1])
 
-        r2 = guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=200.0)
+        r2 = guard.process_next_queued_probe()
+        self.assertIsNotNone(r2)
         self.assertFalse(r2["ok"])
         self.assertEqual(client.sched_calls, [(1, False)])
-        self.assertTrue(client.note_calls[0][1].startswith("主力\n[sub2api-guard]"))
+        self.assertEqual(list(guard._queue), [])
+
+    def test_timeout_still_requires_consecutive_failures(self) -> None:
+        accounts = [_acc(1, (2,)), _acc(2, (2,)), _acc(3, (2,))]
+        client = FakeClient(accounts, self.groups)
+        timeout_res = CcfpResult(ok=False, score=None, verdict="timeout", elapsed_seconds=150.0, error="timeout", rate_limited=False, summary="", raw={})
+        cfg = Config(dry_run=False, downgrade_action="pause", fail_streak_to_pause=2, min_active_accounts=1)
+        guard = AccountGuard(cfg, client, StateStore(self.state_path), probe_runner=lambda *_: timeout_res)
+
+        guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=100.0)
+        self.assertEqual(client.sched_calls, [])
+        guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=200.0)
+        self.assertEqual(client.sched_calls, [(1, False)])
+
+    def test_auto_recover_hint_and_restore(self) -> None:
+        accounts = [_acc(1, (2,)), _acc(2, (2,)), _acc(3, (2,))]
+        client = FakeClient(accounts, self.groups)
+        results = [
+            CcfpResult(ok=True, score=40, verdict="downgraded", elapsed_seconds=15.0, error="", rate_limited=False, summary="", raw={}),
+            CcfpResult(ok=True, score=100, verdict="ok", elapsed_seconds=15.0, error="", rate_limited=False, summary="", raw={}),
+        ]
+        cfg = Config(dry_run=False, downgrade_action="pause", auto_recover=True, recover_interval_seconds=3600, min_active_accounts=1)
+        guard = AccountGuard(cfg, client, StateStore(self.state_path), probe_runner=lambda *_: results.pop(0))
+        guard.set_group_auto_enabled(2, True)
+
+        guard.run_single_probe(accounts[0], accounts, self.groups_map, now_ts=1000.0)
+        self.assertEqual(client.sched_calls, [(1, False)])
+        snap = guard.build_dashboard_snapshot()
+        acct1_row = snap["group_sections"][0]["accounts"][0]
+        self.assertIn("自动恢复", acct1_row["recover_hint"])
+
+        res = guard.run_due_group_auto_probes(now_ts=1000.0 + 3601.0)
+        self.assertIsNotNone(res)
+        self.assertTrue(res["ok"])
+        self.assertEqual(client.sched_calls, [(1, False), (1, True)])
 
     def test_cooldown_group_probe_does_not_pause_primary(self) -> None:
         accounts = [_acc(4, (3,)), _acc(11, (2,))]

@@ -55,13 +55,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #1f2937; vertical-align: middle; overflow-wrap: anywhere; }
   th { color: #94a3b8; font-weight: 500; white-space: nowrap; }
   td.nowrap { white-space: nowrap; overflow-wrap: normal; }
-  th.col-account, td.col-account { width: 22%; }
+  th.col-account, td.col-account { width: 24%; }
   th.col-sched, td.col-sched { width: 8%; }
   th.col-score, td.col-score { width: 12%; }
   th.col-latency, td.col-latency { width: 8%; }
   th.col-time, td.col-time { width: 13%; }
-  th.col-result, td.col-result { width: 21%; }
-  th.col-action, td.col-action { width: 16%; text-align: right; }
+  th.col-result, td.col-result { width: 20%; }
+  th.col-action, td.col-action { width: 15%; text-align: right; }
+  .account-cell { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; cursor: pointer; }
+  .account-id { flex-shrink: 0; font-weight: 700; color: #f8fafc; }
+  .account-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2e8f0; }
+  .account-cell:hover .account-name { color: #93c5fd; text-decoration: underline dotted; }
+  .recover-hint { margin-top: 3px; font-size: 11px; color: #93c5fd; }
   .status-line { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
   .sched-dot { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #cbd5e1; white-space: nowrap; }
   .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
@@ -122,13 +127,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <span class="hint">确认打分准确后取消勾选，才会真正自动暂停异常账号</span>
       </div>
       <div class="field">
-        <label class="check-line"><input type="checkbox" id="cfgAutoRecover" /> 降智/异常暂停后自动复测恢复</label>
-        <span class="hint">关闭则一直保持暂停，等你手动点“恢复调度”</span>
+        <label class="check-line"><input type="checkbox" id="cfgAutoRecover" /> 暂停后冷却到期自动复测并加回调度</label>
+        <span class="hint">开启后满冷却时间会在本组定时轮巡中优先复测，单次通过立刻恢复调度（不换组）；关闭则保持暂停等你手动恢复</span>
       </div>
       <div class="field">
-        <label for="cfgRecoverHours">冷却多久后复测放回（小时）</label>
+        <label for="cfgRecoverHours">暂停后多久自动复测（小时）</label>
         <input type="number" id="cfgRecoverHours" min="0.5" max="168" step="0.5" />
-        <span class="hint">默认 6 小时（常规限流约 3 小时，严重风控建议 72 小时以上）</span>
+        <span class="hint">从上次测试/暂停起算，满时间后自动复测；若仍不通过则再等下一轮冷却（默认 6 小时）</span>
+      </div>
+      <div class="field">
+        <label for="cfgDowngradeAction">测出降智时的处理方式</label>
+        <select id="cfgDowngradeAction">
+          <option value="pause">直接暂停调度（推荐，发现立刻止损）</option>
+          <option value="recheck_then_pause">先立刻插队复测 1 次，仍降智再暂停</option>
+        </select>
+        <span class="hint">限流与 401 认证失效始终直接暂停；全程只开关调度，绝不改动所属分组与代理 IP</span>
       </div>
       <div class="field">
         <label for="cfgIntervalMin">默认每测 1 个号的间隔（分钟）</label>
@@ -141,9 +154,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <span class="hint">低于此分数标为“降智”，默认 75 分</span>
       </div>
       <div class="field">
-        <label for="cfgFailStreak">连续几次不通过才暂停</label>
+        <label for="cfgFailStreak">超时/普通报错连续几次才暂停</label>
         <input type="number" id="cfgFailStreak" min="1" max="10" step="1" />
-        <span class="hint">防偶发抖动误杀，默认 2 次</span>
+        <span class="hint">仅针对超时、响应偏慢等偶发异常，防网络波动误杀，默认 2 次</span>
       </div>
       <div class="field">
         <label for="cfgMinActive">主力号池最少保留几个号</label>
@@ -192,6 +205,34 @@ function tickLiveTimers() {
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function shortAccountName(name) {
+  const s = String(name ?? '').trim();
+  const at = s.indexOf('@');
+  return at > 0 ? s.slice(0, at) : s;
+}
+
+async function copyAccountName(text) {
+  if (!text) return;
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+    toast(`已复制完整账号：${text}`);
+  } catch (e) {
+    toast('复制失败，请手动选中复制');
+  }
 }
 
 function fmtRelative(ts) {
@@ -322,6 +363,7 @@ function renderSection(sec) {
       ? `<div>${esc(r.last_tested_at)}</div><div class="muted">${fmtRelative(r.last_test_ts)}</div>`
       : '<span class="muted">从未检测</span>';
     const res = esc(r.last_result || '尚未检测');
+    const recHintHtml = r.recover_hint ? `<div class="recover-hint">${esc(r.recover_hint)}</div>` : '';
     const toggleBtn = r.schedulable
       ? `<button class="warn" title="暂停该账号在主程序中的调度（不影响测智商）" onclick="toggleSched(${r.id}, false)">暂停调度</button>`
       : `<button class="ok" title="恢复该账号在主程序中的调度" onclick="toggleSched(${r.id}, true)">恢复调度</button>`;
@@ -334,12 +376,12 @@ function renderSection(sec) {
           ? `<button class="warn" onclick="cancelProbe(${r.id})">取消排队</button>`
           : `<button class="primary" onclick="probeOne(${r.id})">开始测试</button>`));
     return `<tr>
-      <td class="col-account"><b>#${r.id}</b> ${esc(r.name)}</td>
+      <td class="col-account"><div class="account-cell" title="${esc(r.name)}（点击复制完整账号）" data-copy="${esc(r.name)}" onclick="copyAccountName(this.dataset.copy)"><span class="account-id">#${r.id}</span><span class="account-name">${esc(shortAccountName(r.name))}</span></div></td>
       <td class="col-sched nowrap">${schedHtml}</td>
       <td class="col-score nowrap">${stateScoreHtml}</td>
       <td class="col-latency nowrap">${lat}</td>
       <td class="col-time nowrap">${lastTimeHtml}</td>
-      <td class="col-result">${res}</td>
+      <td class="col-result"><div>${res}</div>${recHintHtml}</td>
       <td class="col-action nowrap"><div class="actions">
         ${actionProbeBtn}
         ${toggleBtn}
@@ -374,6 +416,7 @@ function applySettingsToForm(s) {
   document.getElementById('cfgRecoverHours').value = s.recover_cooldown_hours;
   document.getElementById('cfgIntervalMin').value = s.check_interval_minutes;
   document.getElementById('cfgPassScore').value = s.iq_pass_score;
+  document.getElementById('cfgDowngradeAction').value = s.downgrade_action || 'pause';
   document.getElementById('cfgFailStreak').value = s.fail_streak_to_pause;
   document.getElementById('cfgMinActive').value = s.min_active_accounts;
   document.getElementById('modelInput').value = s.model || 'gpt-6.3-astra';
@@ -403,9 +446,12 @@ async function loadData(force = false) {
     const modePill = s.dry_run
       ? '<span class="pill dry">试跑模式（只测不暂停）</span>'
       : '<span class="pill live">正式模式（异常自动暂停）</span>';
+    const dgPill = s.downgrade_action === 'recheck_then_pause'
+      ? '<span class="pill">降智策略：先即时复测 1 次</span>'
+      : '<span class="pill">降智/限流/401：直接暂停</span>';
     const recPill = s.auto_recover
-      ? `<span class="pill">自动恢复：开（冷却 ${s.recover_cooldown_hours} 小时）</span>`
-      : '<span class="pill">自动恢复：关（手动恢复）</span>';
+      ? `<span class="pill">冷却复测恢复：开（满 ${s.recover_cooldown_hours} 小时复测）</span>`
+      : '<span class="pill">冷却复测恢复：关（需手动恢复）</span>';
     document.getElementById('meta').innerHTML =
       `${modePill}
        <span class="pill">默认模型：${esc(s.model)}</span>
@@ -413,6 +459,7 @@ async function loadData(force = false) {
        <span class="pill">默认间隔：每 ${s.check_interval_minutes} 分钟测 1 个号</span>
        <span class="pill">及格线：${s.iq_pass_score} 分</span>
        <span class="pill">保底留号：${s.min_active_accounts} 个</span>
+       ${dgPill}
        ${recPill}`;
     const nextTimers = {};
     (d.group_sections || []).forEach(sec => {
@@ -534,6 +581,7 @@ async function saveSettings() {
     recover_cooldown_hours: parseFloat(document.getElementById('cfgRecoverHours').value),
     check_interval_minutes: parseInt(document.getElementById('cfgIntervalMin').value, 10),
     iq_pass_score: parseInt(document.getElementById('cfgPassScore').value, 10),
+    downgrade_action: document.getElementById('cfgDowngradeAction').value,
     fail_streak_to_pause: parseInt(document.getElementById('cfgFailStreak').value, 10),
     min_active_accounts: parseInt(document.getElementById('cfgMinActive').value, 10),
     model: document.getElementById('modelInput').value.trim(),
