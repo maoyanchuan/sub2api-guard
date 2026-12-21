@@ -245,10 +245,12 @@ class Sub2APIClient:
     def ensure_probe_group(self, name: str = "guard-probe", platform: str = "openai") -> GroupInfo:
         for g in self.list_groups():
             if g.name == name and g.platform == platform.lower():
-                if g.status != "active":
-                    self._request_json("PUT", f"/api/v1/admin/groups/{g.id}", payload={"status": "active"})
-                    return GroupInfo(id=g.id, name=g.name, platform=g.platform, status="active")
-                return g
+                self._request_json(
+                    "PUT",
+                    f"/api/v1/admin/groups/{g.id}",
+                    payload={"status": "active", "is_exclusive": False},
+                )
+                return GroupInfo(id=g.id, name=g.name, platform=g.platform, status="active")
         body = self._request_json(
             "POST",
             "/api/v1/admin/groups",
@@ -257,7 +259,7 @@ class Sub2APIClient:
                 "description": "sub2api-guard 专用单号测智商分组（请勿手动添加账号）",
                 "platform": platform.lower(),
                 "rate_multiplier": 1,
-                "is_exclusive": True,
+                "is_exclusive": False,
                 "subscription_type": "standard",
             },
         )
