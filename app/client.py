@@ -248,7 +248,7 @@ class Sub2APIClient:
                 self._request_json(
                     "PUT",
                     f"/api/v1/admin/groups/{g.id}",
-                    payload={"status": "active", "is_exclusive": False},
+                    payload={"status": "active", "is_exclusive": False, "rate_multiplier": 0},
                 )
                 return GroupInfo(id=g.id, name=g.name, platform=g.platform, status="active")
         body = self._request_json(
@@ -258,7 +258,7 @@ class Sub2APIClient:
                 "name": name,
                 "description": "sub2api-guard 专用单号测智商分组（请勿手动添加账号）",
                 "platform": platform.lower(),
-                "rate_multiplier": 1,
+                "rate_multiplier": 0,
                 "is_exclusive": False,
                 "subscription_type": "standard",
             },

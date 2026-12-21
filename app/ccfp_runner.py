@@ -249,11 +249,17 @@ def run_ccfp_iq(
 
     score, verdict = _extract_score(parsed)
     err_field = str(parsed.get("error") or "")
+    # Extract helpful flags/label from ccfp iq v2 output when score is null (e.g. all requests failed)
+    flags = parsed.get("flags") or []
+    flag_msgs = [str(f.get("message") or "") for f in flags if isinstance(f, dict) and f.get("message")]
+    label = str(parsed.get("label") or "")
     ok = (proc.returncode in (0, 2)) and not err_field and score is not None
-    summary = str(parsed.get("summary_text") or verdict or "")
-    if not summary and score is not None:
-        summary = f"得分 {score}"
-
+    tps = parsed.get("tokens_per_second")
+    summary = label or verdict or ""
+    if score is not None:
+        summary = f"得分 {score}" + (f"，速度 {round(tps, 1)} tok/s" if isinstance(tps, (int, float)) else "")
+    elif flag_msgs:
+        err_field = err_field or flag_msgs[0]
     return CcfpResult(
         ok=ok,
         score=score,
