@@ -132,6 +132,13 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(s["recover_cooldown_hours"], 12.0)
         self.assertEqual(s["iq_pass_score"], 80)
 
+        # Per-group override persists
+        gs = guard.update_group_settings(2, {"interval_minutes": 45, "model": "gpt-6.3-astra", "level": "standard", "reasoning_effort": "xhigh"})
+        self.assertEqual(gs["interval_minutes"], 45)
+        self.assertEqual(gs["level"], "standard")
+        self.assertEqual(gs["reasoning_effort"], "xhigh")
+        self.assertTrue(gs["customized"])
+
 
 if __name__ == "__main__":
     unittest.main()

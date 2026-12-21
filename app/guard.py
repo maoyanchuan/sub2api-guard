@@ -22,7 +22,7 @@ logger = logging.getLogger("sub2api-guard")
 
 GUARD_TAG_RE = re.compile(r"\n?\[sub2api-guard\][^\n]*$")
 VALID_LEVELS = ("quick", "standard", "full")
-VALID_EFFORTS = ("low", "medium", "high")
+VALID_EFFORTS = ("low", "medium", "high", "xhigh")
 
 
 def _now_iso() -> str:
@@ -45,8 +45,43 @@ def _group_key(group_id: int | None) -> str:
 @dataclass(frozen=True)
 class ProbeJob:
     account_id: int
+    model: str
     level: str
     reasoning_effort: str
+
+
+def classify_health_badge(
+    *,
+    rate_limited: bool,
+    last_score: int | None,
+    last_verdict: str,
+    last_result: str,
+    last_tested_at: str,
+    pass_score: int,
+) -> dict[str, str]:
+    """Return concise Chinese health label and style class for the web UI."""
+    if rate_limited:
+        return {"label": "限流", "kind": "bad"}
+    if not last_tested_at and not last_result:
+        return {"label": "未测", "kind": "muted"}
+    text = f"{last_verdict} {last_result}".lower()
+    if any(k in text for k in ("401", "unauthorized", "invalid_api_key", "authentication", "token expired", "认证", "登录失效")):
+        return {"label": "认证失效", "kind": "bad"}
+    if any(k in text for k in ("限流", "rate limit", "rate_limit", "429", "quota", "overloaded", "过载")):
+        return {"label": "限流", "kind": "bad"}
+    if any(k in text for k in ("超时", "timeout", "timed out")):
+        return {"label": "超时", "kind": "warn"}
+    if any(k in text for k in ("降智", "downgraded", "downgrade", "未达标")):
+        return {"label": "降智", "kind": "bad"}
+    if any(k in text for k in ("偏慢", "降速")):
+        return {"label": "降速", "kind": "warn"}
+    if last_score is not None and last_score < pass_score:
+        return {"label": "降智", "kind": "bad"}
+    if any(k in text for k in ("失败", "error", "出错")):
+        return {"label": "报错", "kind": "bad"}
+    if last_result.startswith("正常") or (last_score is not None and last_score >= pass_score):
+        return {"label": "正常", "kind": "ok"}
+    return {"label": "未测", "kind": "muted"}
 
 
 class StateStore:
@@ -61,6 +96,7 @@ class StateStore:
             "group_auto_enabled": {},
             "group_rr_index": {},
             "group_last_probe_ts": {},
+            "group_settings": {},
             "settings": {},
             "accounts": {},
         }
@@ -78,6 +114,7 @@ class StateStore:
                     self.data.setdefault("group_auto_enabled", {})
                     self.data.setdefault("group_rr_index", {})
                     self.data.setdefault("group_last_probe_ts", {})
+                    self.data.setdefault("group_settings", {})
                     self.data.setdefault("settings", {})
                     self.data.setdefault("accounts", {})
             except Exception as exc:  # noqa: BLE001
@@ -148,6 +185,7 @@ class AccountGuard:
             "iq_pass_score": int(saved.get("iq_pass_score", self.config.iq_pass_score)),
             "fail_streak_to_pause": int(saved.get("fail_streak_to_pause", self.config.fail_streak_to_pause)),
             "min_active_accounts": int(saved.get("min_active_accounts", self.config.min_active_accounts)),
+            "model": str(saved.get("model") or self.config.test_model_id).strip() or self.config.test_model_id,
             "ccfp_level": level,
             "ccfp_reasoning_effort": effort,
         }
@@ -170,12 +208,57 @@ class AccountGuard:
             saved["fail_streak_to_pause"] = max(1, min(10, int(patch["fail_streak_to_pause"])))
         if "min_active_accounts" in patch:
             saved["min_active_accounts"] = max(0, min(50, int(patch["min_active_accounts"])))
+        if "model" in patch and str(patch["model"]).strip():
+            saved["model"] = str(patch["model"]).strip()
         if "ccfp_level" in patch and str(patch["ccfp_level"]) in VALID_LEVELS:
             saved["ccfp_level"] = str(patch["ccfp_level"])
         if "ccfp_reasoning_effort" in patch and str(patch["ccfp_reasoning_effort"]) in VALID_EFFORTS:
             saved["ccfp_reasoning_effort"] = str(patch["ccfp_reasoning_effort"])
         self.state.save()
         return self.effective_settings()
+
+    def effective_group_settings(self, group_id: int | None) -> dict[str, Any]:
+        global_s = self.effective_settings()
+        all_gs = self.state.data.get("group_settings") or {}
+        raw = all_gs.get(_group_key(group_id)) or {}
+        level = str(raw.get("level") or global_s["ccfp_level"])
+        if level not in VALID_LEVELS:
+            level = global_s["ccfp_level"]
+        effort = str(raw.get("reasoning_effort") or global_s["ccfp_reasoning_effort"])
+        if effort not in VALID_EFFORTS:
+            effort = global_s["ccfp_reasoning_effort"]
+        model = str(raw.get("model") or global_s["model"]).strip() or global_s["model"]
+        interval_min = int(raw.get("interval_minutes") or global_s["check_interval_minutes"])
+        return {
+            "interval_minutes": max(5, min(1440, interval_min)),
+            "model": model,
+            "level": level,
+            "reasoning_effort": effort,
+            "customized": bool(raw),
+        }
+
+    def update_group_settings(self, group_id: int | None, patch: dict[str, Any]) -> dict[str, Any]:
+        all_gs = self.state.data.setdefault("group_settings", {})
+        cur = dict(all_gs.get(_group_key(group_id)) or {})
+        if "interval_minutes" in patch:
+            cur["interval_minutes"] = max(5, min(1440, int(patch["interval_minutes"])))
+        if "model" in patch and str(patch["model"]).strip():
+            cur["model"] = str(patch["model"]).strip()
+        if "level" in patch and str(patch["level"]) in VALID_LEVELS:
+            cur["level"] = str(patch["level"])
+        if "reasoning_effort" in patch and str(patch["reasoning_effort"]) in VALID_EFFORTS:
+            cur["reasoning_effort"] = str(patch["reasoning_effort"])
+        all_gs[_group_key(group_id)] = cur
+        self.state.save()
+        return self.effective_group_settings(group_id)
+
+    def available_models(self) -> list[str]:
+        models: list[str] = []
+        default_m = self.effective_settings()["model"]
+        for m in (default_m, "gpt-6.3-astra", "gpt-5.4", "gpt-5.3-codex", "gpt-5.2-codex", "gpt-5.2", "gpt-5"):
+            if m and m not in models:
+                models.append(m)
+        return models
 
     def is_group_auto_enabled(self, group_id: int | None) -> bool:
         mapping = self.state.data.get("group_auto_enabled") or {}
@@ -359,9 +442,9 @@ class AccountGuard:
                 logger.warning("Account %s (%s) abnormal status: %s", acc.id, acc.name, acc.status)
                 self._pause_account(acc, reason, accounts, groups_map)
 
-    def _run_targeted_ccfp(self, acc: AccountInfo, level: str, reasoning_effort: str) -> CcfpResult:
+    def _run_targeted_ccfp(self, acc: AccountInfo, model_id: str, level: str, reasoning_effort: str) -> CcfpResult:
         if self._probe_runner is not None:
-            return self._probe_runner(acc.id, self.config.test_model_id, level)
+            return self._probe_runner(acc.id, model_id, level)
 
         probe_gid, probe_key = self.ensure_probe_channel()
         orig_gids = [gid for gid in acc.group_ids if gid != probe_gid]
@@ -377,7 +460,7 @@ class AccountGuard:
                 ccfp_dir=self.config.ccfp_dir,
                 base_url=self.config.base_url,
                 api_key=probe_key,
-                model_id=self.config.test_model_id,
+                model_id=model_id,
                 level=level,
                 reasoning_effort=reasoning_effort,
                 concurrency=self.config.ccfp_concurrency,
@@ -400,10 +483,12 @@ class AccountGuard:
         all_accounts: list[AccountInfo],
         groups_map: dict[int, GroupInfo],
         now_ts: float,
+        model: str | None = None,
         level: str | None = None,
         reasoning_effort: str | None = None,
     ) -> dict[str, Any]:
         settings = self.effective_settings()
+        use_model = (model or "").strip() or settings["model"]
         use_level = level if level in VALID_LEVELS else settings["ccfp_level"]
         use_effort = reasoning_effort if reasoning_effort in VALID_EFFORTS else settings["ccfp_reasoning_effort"]
 
@@ -411,20 +496,19 @@ class AccountGuard:
             self._current_account_id = acc.id
             try:
                 st = self.state.account_state(acc.id)
-                res = self._run_targeted_ccfp(acc, use_level, use_effort)
+                res = self._run_targeted_ccfp(acc, use_model, use_level, use_effort)
 
                 st["last_test_ts"] = now_ts
                 st["last_tested_at"] = _now_iso()
                 st["last_latency"] = res.elapsed_seconds
                 st["last_verdict"] = res.verdict
-                st["last_level"] = f"{use_level}/{use_effort}"
+                st["last_level"] = f"{use_model} / {use_level} / {use_effort}"
                 if res.score is not None:
                     st["last_score"] = res.score
 
                 is_primary = self._is_in_active_group(acc, groups_map)
                 failure_reason = ""
                 verdict_low = (res.verdict or "").lower()
-                # Scale slow threshold by task count (quick=12, standard=23, full=46)
                 scale = {"quick": 4, "standard": 8, "full": 15}.get(use_level, 4)
 
                 if not res.ok:
@@ -445,9 +529,10 @@ class AccountGuard:
                     st["fail_streak"] = int(st.get("fail_streak") or 0) + 1
                     st["last_result"] = failure_reason
                     logger.warning(
-                        "Probe FAILED for account %s (%s) [%s/%s streak=%d/%d]: %s",
+                        "Probe FAILED for account %s (%s) [%s/%s/%s streak=%d/%d]: %s",
                         acc.id,
                         acc.name,
+                        use_model,
                         use_level,
                         use_effort,
                         st["fail_streak"],
@@ -458,7 +543,7 @@ class AccountGuard:
                         self._pause_account(acc, failure_reason, all_accounts, groups_map)
                 else:
                     st["fail_streak"] = 0
-                    detail = f"正常 | 得分 {res.score}，耗时 {res.elapsed_seconds}s（{use_level}/{use_effort}）"
+                    detail = f"正常 | 得分 {res.score}，耗时 {res.elapsed_seconds}s（{use_model} / {use_level} / {use_effort}）"
                     st["last_result"] = detail
                     logger.info("Probe PASSED for account %s (%s): %s", acc.id, acc.name, detail)
                     if is_primary and bool(st.get("paused_by_guard")) and settings["auto_recover"]:
@@ -471,6 +556,7 @@ class AccountGuard:
                     "ok": failure_reason == "",
                     "score": res.score,
                     "verdict": res.verdict,
+                    "model": use_model,
                     "level": use_level,
                     "effort": use_effort,
                     "latency_seconds": res.elapsed_seconds,
@@ -480,22 +566,41 @@ class AccountGuard:
             finally:
                 self._current_account_id = None
 
-    def enqueue_probe(self, account_id: int, level: str | None = None, reasoning_effort: str | None = None) -> bool:
+    def enqueue_probe(
+        self,
+        account_id: int,
+        model: str | None = None,
+        level: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> bool:
         settings = self.effective_settings()
+        use_model = (model or "").strip() or settings["model"]
         use_level = level if level in VALID_LEVELS else settings["ccfp_level"]
         use_effort = reasoning_effort if reasoning_effort in VALID_EFFORTS else settings["ccfp_reasoning_effort"]
         with self._queue_lock:
             if account_id == self._current_account_id or any(j.account_id == account_id for j in self._queue):
                 return False
-            self._queue.append(ProbeJob(account_id=account_id, level=use_level, reasoning_effort=use_effort))
+            self._queue.append(
+                ProbeJob(account_id=account_id, model=use_model, level=use_level, reasoning_effort=use_effort)
+            )
             return True
 
-    def enqueue_group_once(self, group_id: int | None, level: str | None = None, reasoning_effort: str | None = None) -> int:
+    def enqueue_group_once(
+        self,
+        group_id: int | None,
+        model: str | None = None,
+        level: str | None = None,
+        reasoning_effort: str | None = None,
+    ) -> int:
+        gs = self.effective_group_settings(group_id)
+        use_model = (model or "").strip() or gs["model"]
+        use_level = level if level in VALID_LEVELS else gs["level"]
+        use_effort = reasoning_effort if reasoning_effort in VALID_EFFORTS else gs["reasoning_effort"]
         groups_map = self.list_groups_map()
         accounts = self.list_target_accounts()
         added = 0
         for acc in self._accounts_in_section(accounts, groups_map, group_id):
-            if self.enqueue_probe(acc.id, level=level, reasoning_effort=reasoning_effort):
+            if self.enqueue_probe(acc.id, model=use_model, level=use_level, reasoning_effort=use_effort):
                 added += 1
         return added
 
@@ -514,6 +619,7 @@ class AccountGuard:
             accounts,
             groups_map,
             time.time(),
+            model=job.model,
             level=job.level,
             reasoning_effort=job.reasoning_effort,
         )
@@ -521,7 +627,6 @@ class AccountGuard:
     def run_due_group_auto_probes(self, now_ts: float) -> dict[str, Any] | None:
         """Check groups where user manually enabled auto-testing and run at most one due probe."""
         settings = self.effective_settings()
-        interval_sec = settings["check_interval_minutes"] * 60
         recover_sec = settings["recover_cooldown_hours"] * 3600
 
         groups_map = self.list_groups_map()
@@ -533,23 +638,31 @@ class AccountGuard:
         for gkey, is_on in enabled_map.items():
             if not is_on:
                 continue
+            gid: int | None = None if gkey == "ungrouped" else int(gkey)
+            gs = self.effective_group_settings(gid)
+            interval_sec = gs["interval_minutes"] * 60
             if now_ts - float(last_map.get(gkey) or 0.0) < interval_sec:
                 continue
 
-            gid: int | None = None if gkey == "ungrouped" else int(gkey)
             sec_accounts = self._accounts_in_section(accounts, groups_map, gid)
             if not sec_accounts:
                 continue
 
-            # Priority 1: accounts paused by guard when auto-recover is enabled and cooldown elapsed
             if settings["auto_recover"]:
                 for acc in sec_accounts:
                     st = self.state.account_state(acc.id)
                     if st.get("paused_by_guard") and (now_ts - float(st.get("last_test_ts") or 0.0)) >= recover_sec:
                         last_map[gkey] = now_ts
-                        return self.run_single_probe(acc, accounts, groups_map, now_ts)
+                        return self.run_single_probe(
+                            acc,
+                            accounts,
+                            groups_map,
+                            now_ts,
+                            model=gs["model"],
+                            level=gs["level"],
+                            reasoning_effort=gs["reasoning_effort"],
+                        )
 
-            # Priority 2: round-robin among schedulable accounts (paused ones are skipped unless auto_recover cooldown elapsed)
             candidates = [acc for acc in sec_accounts if acc.schedulable]
             if not candidates:
                 continue
@@ -558,7 +671,15 @@ class AccountGuard:
             chosen = candidates[idx]
             rr_map[gkey] = (idx + 1) % len(candidates)
             last_map[gkey] = now_ts
-            return self.run_single_probe(chosen, accounts, groups_map, now_ts)
+            return self.run_single_probe(
+                chosen,
+                accounts,
+                groups_map,
+                now_ts,
+                model=gs["model"],
+                level=gs["level"],
+                reasoning_effort=gs["reasoning_effort"],
+            )
 
         return None
 
@@ -583,12 +704,23 @@ class AccountGuard:
         for acc in accounts:
             st = self.state.account_state(acc.id)
             visible_gids = [gid for gid in acc.group_ids if gid != probe_gid and gid in groups_map]
+            rate_limited = bool(acc.rate_limit_reset_at or acc.temp_unschedulable_until)
+            health = classify_health_badge(
+                rate_limited=rate_limited,
+                last_score=st.get("last_score"),
+                last_verdict=st.get("last_verdict") or "",
+                last_result=st.get("last_result") or "",
+                last_tested_at=st.get("last_tested_at") or "",
+                pass_score=settings["iq_pass_score"],
+            )
             row = {
                 "id": acc.id,
                 "name": acc.name,
                 "status": acc.status,
                 "schedulable": acc.schedulable,
-                "rate_limited": bool(acc.rate_limit_reset_at or acc.temp_unschedulable_until),
+                "rate_limited": rate_limited,
+                "health_label": health["label"],
+                "health_kind": health["kind"],
                 "groups": [groups_map[gid].name for gid in visible_gids],
                 "last_score": st.get("last_score"),
                 "last_latency": st.get("last_latency"),
@@ -621,6 +753,7 @@ class AccountGuard:
                     "name": g.name,
                     "status": g.status,
                     "auto_enabled": self.is_group_auto_enabled(gid),
+                    "group_settings": self.effective_group_settings(gid),
                     "accounts": rows,
                 }
             )
@@ -632,13 +765,15 @@ class AccountGuard:
                     "name": "未分组",
                     "status": "ungrouped",
                     "auto_enabled": self.is_group_auto_enabled(None),
+                    "group_settings": self.effective_group_settings(None),
                     "accounts": ungrouped_rows,
                 }
             )
 
         return {
             "settings": settings,
-            "model": self.config.test_model_id,
+            "model": settings["model"],
+            "available_models": self.available_models(),
             "ccfp_version": get_ccfp_version(self.config.ccfp_dir),
             "testing_account_id": current_id,
             "queued_ids": queued_ids,

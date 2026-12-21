@@ -18,15 +18,16 @@ HTML_PAGE = """<!DOCTYPE html>
 <style>
   :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
   body { margin: 0; padding: 20px; background: #0f172a; color: #e2e8f0; }
-  .wrap { max-width: 1260px; margin: 0 auto; }
+  .wrap { max-width: 1280px; margin: 0 auto; }
   h1 { font-size: 20px; margin: 0 0 6px; }
   .sub { font-size: 13px; color: #94a3b8; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #1e293b; border: 1px solid #334155; }
   .pill.dry { background: #422006; border-color: #a16207; color: #fde047; }
   .pill.live { background: #052e16; border-color: #15803d; color: #86efac; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; align-items: center; }
-  .selector-box { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #cbd5e1; background: #111827; border: 1px solid #334155; padding: 4px 10px; border-radius: 8px; }
-  select, input[type="number"] { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+  .selector-box { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; color: #cbd5e1; background: #111827; border: 1px solid #334155; padding: 5px 10px; border-radius: 8px; }
+  select, input[type="number"], input[type="text"] { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 6px; padding: 4px 6px; font-size: 12px; }
+  input.model-input { width: 138px; }
   button { cursor: pointer; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; padding: 6px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
   button:hover:not(:disabled) { background: #334155; }
   button.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
@@ -36,10 +37,12 @@ HTML_PAGE = """<!DOCTYPE html>
   button:disabled { opacity: .5; cursor: not-allowed; }
   .settings-card { background: #111827; border: 1px solid #334155; border-radius: 12px; padding: 14px 16px; margin-bottom: 16px; display: none; }
   .settings-card.open { display: block; }
-  .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; font-size: 13px; margin-bottom: 12px; }
+  .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; font-size: 13px; margin-bottom: 12px; }
+  .group-settings { background: #0b1220; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
+  .group-settings-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
   .field { display: flex; flex-direction: column; gap: 5px; }
   .field label { color: #cbd5e1; font-size: 12px; }
-  .field .hint { color: #64748b; font-size: 11px; }
+  .field .hint { color: #94a3b8; font-size: 11px; line-height: 1.4; }
   .check-line { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #e2e8f0; }
   .card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
@@ -49,15 +52,17 @@ HTML_PAGE = """<!DOCTYPE html>
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #1f2937; vertical-align: middle; overflow-wrap: anywhere; }
   th { color: #94a3b8; font-weight: 500; white-space: nowrap; }
   td.nowrap { white-space: nowrap; overflow-wrap: normal; }
-  th.col-account, td.col-account { width: 22%; }
-  th.col-status, td.col-status { width: 9%; }
+  th.col-account, td.col-account { width: 21%; }
+  th.col-status, td.col-status { width: 11%; }
   th.col-score, td.col-score { width: 8%; }
   th.col-latency, td.col-latency { width: 7%; }
   th.col-time, td.col-time { width: 14%; }
-  th.col-result, td.col-result { width: 24%; }
+  th.col-result, td.col-result { width: 23%; }
   th.col-action, td.col-action { width: 16%; text-align: right; }
+  .status-stack { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
   .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
   .tag.ok { background: #052e16; color: #86efac; }
+  .tag.warn { background: #422006; color: #fde047; }
   .tag.bad { background: #450a0a; color: #fca5a5; }
   .tag.wait { background: #1e3a8a; color: #93c5fd; }
   .tag.muted-tag { background: #1e293b; color: #cbd5e1; }
@@ -75,22 +80,26 @@ HTML_PAGE = """<!DOCTYPE html>
   <h1>Sub2API 账号测智商与巡检面板</h1>
   <div class="sub" id="meta">加载中…</div>
   <div class="bar">
-    <button onclick="loadData()">刷新列表</button>
+    <button onclick="loadData(true)">刷新列表</button>
     <div class="selector-box">
+      <span>测试模型</span>
+      <input type="text" id="modelInput" class="model-input" list="modelOptions" placeholder="如 gpt-6.3-astra" />
+      <datalist id="modelOptions"></datalist>
       <span>测试档位</span>
       <select id="levelSelect">
         <option value="quick">轻量（12题）</option>
         <option value="standard">标准（23题）</option>
         <option value="full">完整（46题）</option>
       </select>
-      <span>推理力度</span>
+      <span>推理强度</span>
       <select id="effortSelect">
-        <option value="high">高</option>
-        <option value="medium">中</option>
         <option value="low">低</option>
+        <option value="medium">中</option>
+        <option value="high">高</option>
+        <option value="xhigh">超高</option>
       </select>
     </div>
-    <button onclick="toggleSettings()">设置</button>
+    <button onclick="toggleSettings()">全局设置</button>
     <button onclick="updateRepo()">更新上游题库</button>
     <span class="msg" id="toast"></span>
   </div>
@@ -108,17 +117,17 @@ HTML_PAGE = """<!DOCTYPE html>
       <div class="field">
         <label for="cfgRecoverHours">冷却多久后复测放回（小时）</label>
         <input type="number" id="cfgRecoverHours" min="0.5" max="168" step="0.5" />
-        <span class="hint">默认 6 小时（常规限流 3h，严重风控建议 72h 以上）</span>
+        <span class="hint">默认 6 小时（常规限流约 3 小时，严重风控建议 72 小时以上）</span>
       </div>
       <div class="field">
-        <label for="cfgIntervalMin">整组自动轮流测试间隔（分钟）</label>
+        <label for="cfgIntervalMin">默认每测 1 个号的间隔（分钟）</label>
         <input type="number" id="cfgIntervalMin" min="5" max="1440" step="5" />
-        <span class="hint">每次只测 1 个号，默认 30 分钟</span>
+        <span class="hint">自动测试是逐个轮流跑：例如 7 个号、30 分钟测 1 个，约 3.5 小时轮完一圈；各分组可在“本组设置”单独覆盖</span>
       </div>
       <div class="field">
         <label for="cfgPassScore">智商及格线（0–100 分）</label>
         <input type="number" id="cfgPassScore" min="1" max="100" step="1" />
-        <span class="hint">低于此分数算未达标，默认 75 分</span>
+        <span class="hint">低于此分数标为“降智”，默认 75 分</span>
       </div>
       <div class="field">
         <label for="cfgFailStreak">连续几次不通过才暂停</label>
@@ -131,7 +140,7 @@ HTML_PAGE = """<!DOCTYPE html>
         <span class="hint">安全阀，防止整体波动时清空号池，默认 2 个</span>
       </div>
     </div>
-    <button class="primary" onclick="saveSettings()">保存设置</button>
+    <button class="primary" onclick="saveSettings()">保存全局设置</button>
     <button onclick="toggleSettings()">收起</button>
   </div>
 
@@ -142,6 +151,9 @@ HTML_PAGE = """<!DOCTYPE html>
 const toast = (t) => { document.getElementById('toast').textContent = t || ''; };
 const scoreClass = (s) => s === null || s === undefined ? '' : (s >= 75 ? 'score-hi' : (s >= 50 ? 'score-mid' : 'score-low'));
 let settingsLoaded = false;
+let openGroupSettings = new Set();
+let groupDrafts = {};
+let lastModelOptionsKey = '';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -156,31 +168,103 @@ function fmtRelative(ts) {
   return `${Math.floor(diff / 86400)} 天前`;
 }
 
+function fmtCycle(min, count) {
+  if (!count || count <= 0) return '本组暂无账号';
+  const totalMin = min * count;
+  if (totalMin < 60) return `每 ${min} 分钟测 1 个，约 ${totalMin} 分钟轮完一整圈`;
+  const hrs = (totalMin / 60).toFixed(1).replace(/\.0$/, '');
+  return `每 ${min} 分钟测 1 个，约 ${hrs} 小时轮完一整圈`;
+}
+
 function statusBadge(secStatus) {
   if (secStatus === 'active') return '<span class="tag ok">启用中</span>';
   if (secStatus === 'inactive') return '<span class="tag bad">已停用</span>';
   return '<span class="tag muted-tag">未分组</span>';
 }
 
+function healthTag(label, kind) {
+  const cls = kind === 'ok' ? 'ok' : (kind === 'warn' ? 'warn' : (kind === 'bad' ? 'bad' : 'muted-tag'));
+  return `<span class="tag ${cls}">${esc(label || '未测')}</span>`;
+}
+
 function toggleSettings() {
   document.getElementById('settingsCard').classList.toggle('open');
+}
+
+function toggleGroupSettings(gkey) {
+  if (openGroupSettings.has(gkey)) {
+    openGroupSettings.delete(gkey);
+  } else {
+    openGroupSettings.add(gkey);
+  }
+  loadData(true);
+}
+
+function captureDraft(gkey) {
+  const card = document.getElementById(`gs-${gkey}`);
+  if (!card) return;
+  groupDrafts[gkey] = {
+    interval_minutes: parseInt(card.querySelector('.gs-interval').value, 10) || 30,
+    model: card.querySelector('.gs-model').value.trim(),
+    level: card.querySelector('.gs-level').value,
+    reasoning_effort: card.querySelector('.gs-effort').value,
+  };
 }
 
 function renderSection(sec) {
   const rows = sec.accounts || [];
   const gkey = sec.key;
+  const gs = groupDrafts[gkey] || sec.group_settings || {};
   const autoTag = sec.auto_enabled ? '<span class="tag wait">自动测试运行中</span>' : '<span class="tag muted-tag">自动测试已关闭</span>';
+  const cycleHint = fmtCycle(gs.interval_minutes || 30, rows.length);
+  const customTag = (sec.group_settings && sec.group_settings.customized)
+    ? `<span class="tag muted-tag">独立配置：${esc(gs.model)} / ${esc(gs.level)} / ${esc(gs.reasoning_effort)} / ${gs.interval_minutes}分钟</span>`
+    : `<span class="tag muted-tag">继承默认：${esc(gs.model)} / ${esc(gs.level)} / ${esc(gs.reasoning_effort)} / ${gs.interval_minutes}分钟</span>`;
   const autoBtn = sec.auto_enabled
     ? `<button class="warn" onclick="setGroupAuto('${gkey}', false)">停止自动测试</button>`
     : `<button class="ok" onclick="setGroupAuto('${gkey}', true)">开始整组自动测试</button>`;
   const runOnceBtn = `<button class="primary" onclick="probeGroupOnce('${gkey}')">整组测一轮</button>`;
+  const setBtn = `<button onclick="toggleGroupSettings('${gkey}')">${openGroupSettings.has(gkey) ? '收起本组设置' : '本组设置'}</button>`;
+
+  const gsHtml = openGroupSettings.has(gkey) ? `
+    <div class="group-settings" id="gs-${gkey}">
+      <div class="group-settings-row">
+        <div class="field">
+          <label>每测 1 个号的间隔（分钟）</label>
+          <input type="number" class="gs-interval" min="5" max="1440" step="5" value="${gs.interval_minutes || 30}" oninput="captureDraft('${gkey}')" />
+          <span class="hint">${cycleHint}</span>
+        </div>
+        <div class="field">
+          <label>本组测试模型</label>
+          <input type="text" class="gs-model model-input" list="modelOptions" value="${esc(gs.model || '')}" oninput="captureDraft('${gkey}')" />
+        </div>
+        <div class="field">
+          <label>本组测试档位</label>
+          <select class="gs-level" onchange="captureDraft('${gkey}')">
+            <option value="quick" ${gs.level === 'quick' ? 'selected' : ''}>轻量（12题）</option>
+            <option value="standard" ${gs.level === 'standard' ? 'selected' : ''}>标准（23题）</option>
+            <option value="full" ${gs.level === 'full' ? 'selected' : ''}>完整（46题）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>本组推理强度</label>
+          <select class="gs-effort" onchange="captureDraft('${gkey}')">
+            <option value="low" ${gs.reasoning_effort === 'low' ? 'selected' : ''}>低</option>
+            <option value="medium" ${gs.reasoning_effort === 'medium' ? 'selected' : ''}>中</option>
+            <option value="high" ${gs.reasoning_effort === 'high' ? 'selected' : ''}>高</option>
+            <option value="xhigh" ${gs.reasoning_effort === 'xhigh' ? 'selected' : ''}>超高</option>
+          </select>
+        </div>
+        <button class="primary" onclick="saveGroupSettings('${gkey}')">保存本组设置</button>
+      </div>
+    </div>` : '';
 
   const bodyHtml = rows.length ? rows.map(r => {
     const schedTag = r.testing
       ? '<span class="tag wait">检测中…</span>'
       : (r.queued ? '<span class="tag wait">排队中</span>'
-      : (r.rate_limited ? '<span class="tag bad">限流/冷却</span>'
-      : (r.schedulable ? '<span class="tag ok">调度中</span>' : '<span class="tag bad">已暂停</span>')));
+      : (r.schedulable ? '<span class="tag ok">调度中</span>' : '<span class="tag bad">已暂停</span>'));
+    const hTag = healthTag(r.health_label, r.health_kind);
     const scoreHtml = r.last_score !== null && r.last_score !== undefined
       ? `<span class="${scoreClass(r.last_score)}">${r.last_score} 分</span>`
       : '<span class="muted">未测</span>';
@@ -194,7 +278,7 @@ function renderSection(sec) {
       : `<button class="ok" title="恢复该账号在主程序中的调度" onclick="toggleSched(${r.id}, true)">恢复调度</button>`;
     return `<tr>
       <td class="col-account"><b>#${r.id}</b> ${esc(r.name)}</td>
-      <td class="col-status nowrap">${schedTag}</td>
+      <td class="col-status nowrap"><div class="status-stack">${schedTag}${hTag}</div></td>
       <td class="col-score nowrap">${scoreHtml}</td>
       <td class="col-latency nowrap">${lat}</td>
       <td class="col-time nowrap">${lastTimeHtml}</td>
@@ -208,16 +292,18 @@ function renderSection(sec) {
 
   return `<div class="card">
     <div class="card-head">
-      <h2>${esc(sec.name)}（${rows.length} 个） ${statusBadge(sec.status)} ${autoTag}</h2>
+      <h2>${esc(sec.name)}（${rows.length} 个） ${statusBadge(sec.status)} ${autoTag} ${customTag}</h2>
       <div class="head-actions">
+        ${setBtn}
         ${runOnceBtn}
         ${autoBtn}
       </div>
     </div>
+    ${gsHtml}
     <table>
       <thead>
         <tr>
-          <th class="col-account">账号</th><th class="col-status">调度状态</th><th class="col-score">最近得分</th><th class="col-latency">耗时</th><th class="col-time">上次检测时间</th><th class="col-result">最近结果</th><th class="col-action">操作</th>
+          <th class="col-account">账号</th><th class="col-status">调度 / 状态</th><th class="col-score">最近得分</th><th class="col-latency">耗时</th><th class="col-time">上次检测时间</th><th class="col-result">最近结果</th><th class="col-action">操作</th>
         </tr>
       </thead>
       <tbody>${bodyHtml}</tbody>
@@ -233,15 +319,26 @@ function applySettingsToForm(s) {
   document.getElementById('cfgPassScore').value = s.iq_pass_score;
   document.getElementById('cfgFailStreak').value = s.fail_streak_to_pause;
   document.getElementById('cfgMinActive').value = s.min_active_accounts;
+  document.getElementById('modelInput').value = s.model || 'gpt-6.3-astra';
   document.getElementById('levelSelect').value = s.ccfp_level || 'quick';
   document.getElementById('effortSelect').value = s.ccfp_reasoning_effort || 'high';
 }
 
-async function loadData() {
+async function loadData(force = false) {
   try {
+    // Do not clobber inputs while user is editing a group settings box on background poll
+    if (!force && openGroupSettings.size > 0 && document.activeElement && document.activeElement.closest('.group-settings')) {
+      return;
+    }
     const res = await fetch('/api/status');
     const d = await res.json();
     const s = d.settings || {};
+    const models = d.available_models || [];
+    const mKey = models.join(',');
+    if (mKey !== lastModelOptionsKey) {
+      document.getElementById('modelOptions').innerHTML = models.map(m => `<option value="${esc(m)}"></option>`).join('');
+      lastModelOptionsKey = mKey;
+    }
     if (!settingsLoaded) {
       applySettingsToForm(s);
       settingsLoaded = true;
@@ -250,13 +347,13 @@ async function loadData() {
       ? '<span class="pill dry">试跑模式（只测不暂停）</span>'
       : '<span class="pill live">正式模式（异常自动暂停）</span>';
     const recPill = s.auto_recover
-      ? `<span class="pill">自动恢复：开（冷却 ${s.recover_cooldown_hours}h）</span>`
+      ? `<span class="pill">自动恢复：开（冷却 ${s.recover_cooldown_hours} 小时）</span>`
       : '<span class="pill">自动恢复：关（手动恢复）</span>';
     document.getElementById('meta').innerHTML =
       `${modePill}
-       <span class="pill">模型：${esc(d.model)}</span>
+       <span class="pill">默认模型：${esc(s.model)}</span>
        <span class="pill">上游题库：v${esc(d.ccfp_version)}</span>
-       <span class="pill">轮询间隔：${s.check_interval_minutes} 分钟</span>
+       <span class="pill">默认间隔：每 ${s.check_interval_minutes} 分钟测 1 个号</span>
        <span class="pill">及格线：${s.iq_pass_score} 分</span>
        <span class="pill">保底留号：${s.min_active_accounts} 个</span>
        ${recPill}`;
@@ -268,6 +365,7 @@ async function loadData() {
 
 function chosenProbeParams() {
   return {
+    model: document.getElementById('modelInput').value.trim(),
     level: document.getElementById('levelSelect').value,
     reasoning_effort: document.getElementById('effortSelect').value,
   };
@@ -275,25 +373,24 @@ function chosenProbeParams() {
 
 async function probeOne(id) {
   const p = chosenProbeParams();
-  toast(`已提交账号 #${id} 的测试任务（${p.level} / ${p.reasoning_effort}）…`);
+  toast(`已提交账号 #${id} 测试（${p.model} / ${p.level} / ${p.reasoning_effort}）…`);
   await fetch(`/api/accounts/${id}/probe`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(p),
   });
-  await loadData();
+  await loadData(true);
 }
 
 async function probeGroupOnce(gkey) {
-  const p = chosenProbeParams();
   const res = await fetch(`/api/groups/${gkey}/probe-once`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(p),
+    body: JSON.stringify({}),
   });
   const d = await res.json();
-  toast(`已把本组 ${d.queued} 个账号加入测试队列（${p.level} / ${p.reasoning_effort}）`);
-  await loadData();
+  toast(`已按本组配置把 ${d.queued} 个账号加入测试队列`);
+  await loadData(true);
 }
 
 async function setGroupAuto(gkey, enabled) {
@@ -303,7 +400,25 @@ async function setGroupAuto(gkey, enabled) {
     body: JSON.stringify({ enabled }),
   });
   toast(enabled ? '已开启该分组自动轮流测试' : '已停止该分组自动测试');
-  await loadData();
+  await loadData(true);
+}
+
+async function saveGroupSettings(gkey) {
+  captureDraft(gkey);
+  const payload = groupDrafts[gkey] || {};
+  const res = await fetch(`/api/groups/${gkey}/settings`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const d = await res.json();
+  if (d.ok) {
+    delete groupDrafts[gkey];
+    toast('本组设置已保存并立即生效');
+    await loadData(true);
+  } else {
+    toast('保存失败：' + (d.error || '未知错误'));
+  }
 }
 
 async function saveSettings() {
@@ -315,6 +430,7 @@ async function saveSettings() {
     iq_pass_score: parseInt(document.getElementById('cfgPassScore').value, 10),
     fail_streak_to_pause: parseInt(document.getElementById('cfgFailStreak').value, 10),
     min_active_accounts: parseInt(document.getElementById('cfgMinActive').value, 10),
+    model: document.getElementById('modelInput').value.trim(),
     ccfp_level: document.getElementById('levelSelect').value,
     ccfp_reasoning_effort: document.getElementById('effortSelect').value,
   };
@@ -326,8 +442,8 @@ async function saveSettings() {
   const d = await res.json();
   if (d.ok) {
     applySettingsToForm(d.settings);
-    toast('设置已保存并立即生效');
-    await loadData();
+    toast('全局设置已保存并立即生效');
+    await loadData(true);
   } else {
     toast('保存失败：' + (d.error || '未知错误'));
   }
@@ -340,7 +456,7 @@ async function toggleSched(id, sched) {
     body: JSON.stringify({ schedulable: sched }),
   });
   toast(sched ? `已恢复账号 #${id} 调度` : `已暂停账号 #${id} 调度`);
-  await loadData();
+  await loadData(true);
 }
 
 async function updateRepo() {
@@ -348,11 +464,11 @@ async function updateRepo() {
   const res = await fetch('/api/update-probes', { method: 'POST' });
   const d = await res.json();
   toast(d.message || (d.ok ? '更新成功' : '更新失败'));
-  await loadData();
+  await loadData(true);
 }
 
-loadData();
-setInterval(loadData, 4000);
+loadData(true);
+setInterval(() => loadData(false), 4000);
 </script>
 </body>
 </html>
@@ -413,7 +529,7 @@ def _make_handler(guard: AccountGuard):
                 return
 
             parts = self.path.strip("/").split("/")
-            # /api/groups/<gkey>/(auto|probe-once)
+            # /api/groups/<gkey>/(auto|probe-once|settings)
             if len(parts) == 4 and parts[0] == "api" and parts[1] == "groups":
                 gkey = parts[2]
                 gid: int | None = None if gkey == "ungrouped" else int(gkey)
@@ -422,10 +538,19 @@ def _make_handler(guard: AccountGuard):
                     guard.set_group_auto_enabled(gid, bool(body.get("enabled", False)))
                     self._send_json(200, {"ok": True, "enabled": guard.is_group_auto_enabled(gid)})
                     return
+                if parts[3] == "settings":
+                    try:
+                        body = _read_json_body(self)
+                        updated = guard.update_group_settings(gid, body)
+                        self._send_json(200, {"ok": True, "group_settings": updated})
+                    except Exception as exc:  # noqa: BLE001
+                        self._send_json(400, {"error": str(exc)})
+                    return
                 if parts[3] == "probe-once":
                     body = _read_json_body(self)
                     added = guard.enqueue_group_once(
                         gid,
+                        model=body.get("model"),
                         level=body.get("level"),
                         reasoning_effort=body.get("reasoning_effort"),
                     )
@@ -443,6 +568,7 @@ def _make_handler(guard: AccountGuard):
                     body = _read_json_body(self)
                     enqueued = guard.enqueue_probe(
                         account_id,
+                        model=body.get("model"),
                         level=body.get("level"),
                         reasoning_effort=body.get("reasoning_effort"),
                     )
