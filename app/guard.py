@@ -171,6 +171,7 @@ class AccountGuard:
         self._queue_lock = threading.Lock()
         self._queue: deque[ProbeJob] = deque()
         self._current_account_id: int | None = None
+        self._current_started_ts: float = 0.0
         self._current_cancel_event: threading.Event | None = None
         self._last_update_msg: str = ""
 
@@ -520,6 +521,7 @@ class AccountGuard:
         cancel_event = threading.Event()
         with self._probe_lock:
             self._current_account_id = acc.id
+            self._current_started_ts = time.time()
             self._current_cancel_event = cancel_event
             try:
                 st = self.state.account_state(acc.id)
@@ -612,6 +614,7 @@ class AccountGuard:
                 }
             finally:
                 self._current_account_id = None
+                self._current_started_ts = 0.0
                 self._current_cancel_event = None
 
     def enqueue_probe(
@@ -745,6 +748,7 @@ class AccountGuard:
         with self._queue_lock:
             queued_ids = [j.account_id for j in self._queue]
         current_id = self._current_account_id
+        current_started_ts = self._current_started_ts if current_id is not None else 0.0
 
         grouped: dict[int, list[dict[str, Any]]] = {}
         ungrouped_rows: list[dict[str, Any]] = []
@@ -780,6 +784,7 @@ class AccountGuard:
                 "fail_streak": int(st.get("fail_streak") or 0),
                 "paused_by_guard": bool(st.get("paused_by_guard")),
                 "testing": acc.id == current_id,
+                "testing_started_ts": current_started_ts if acc.id == current_id else 0.0,
                 "queued": acc.id in queued_ids,
             }
             if not visible_gids:

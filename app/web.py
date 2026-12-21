@@ -56,19 +56,26 @@ HTML_PAGE = r"""<!DOCTYPE html>
   th { color: #94a3b8; font-weight: 500; white-space: nowrap; }
   td.nowrap { white-space: nowrap; overflow-wrap: normal; }
   th.col-account, td.col-account { width: 21%; }
-  th.col-status, td.col-status { width: 11%; }
-  th.col-score, td.col-score { width: 8%; }
-  th.col-latency, td.col-latency { width: 7%; }
-  th.col-time, td.col-time { width: 14%; }
-  th.col-result, td.col-result { width: 23%; }
+  th.col-status, td.col-status { width: 13%; }
+  th.col-score, td.col-score { width: 7%; }
+  th.col-latency, td.col-latency { width: 8%; }
+  th.col-time, td.col-time { width: 13%; }
+  th.col-result, td.col-result { width: 22%; }
   th.col-action, td.col-action { width: 16%; text-align: right; }
-  .status-stack { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-  .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
-  .tag.ok { background: #052e16; color: #86efac; }
-  .tag.warn { background: #422006; color: #fde047; }
-  .tag.bad { background: #450a0a; color: #fca5a5; }
-  .tag.wait { background: #1e3a8a; color: #93c5fd; }
-  .tag.muted-tag { background: #1e293b; color: #cbd5e1; }
+  .status-line { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+  .sched-dot { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #cbd5e1; white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .dot.ok { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,.6); }
+  .dot.bad { background: #ef4444; }
+  .dot.wait { background: #60a5fa; animation: pulse 1.2s ease-in-out infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+  .live-timer { color: #60a5fa; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; border: 1px solid transparent; }
+  .tag.ok { background: rgba(20,83,45,.55); border-color: rgba(34,197,94,.35); color: #86efac; }
+  .tag.warn { background: rgba(66,32,6,.6); border-color: rgba(250,204,21,.35); color: #fde047; }
+  .tag.bad { background: rgba(69,10,10,.6); border-color: rgba(248,113,113,.35); color: #fca5a5; }
+  .tag.wait { background: rgba(30,58,138,.6); border-color: rgba(96,165,250,.4); color: #93c5fd; }
+  .tag.muted-tag { background: rgba(30,41,59,.7); border-color: rgba(71,85,105,.5); color: #cbd5e1; }
   .score-hi { color: #4ade80; font-weight: 700; white-space: nowrap; }
   .score-mid { color: #facc15; font-weight: 700; white-space: nowrap; }
   .score-low { color: #f87171; font-weight: 700; white-space: nowrap; }
@@ -163,6 +170,25 @@ let openGroupSettings = new Set();
 let groupDrafts = {};
 let lastModelOptionsKey = '';
 let pendingStarts = {}; // accountId -> { timer, countdownTimer, seconds, params }
+let activeTimers = {}; // accountId -> started unix seconds
+
+function fmtElapsed(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function tickLiveTimers() {
+  const nowSec = Date.now() / 1000;
+  document.querySelectorAll('[data-timer-id]').forEach(el => {
+    const id = el.getAttribute('data-timer-id');
+    const started = activeTimers[id];
+    if (started) {
+      el.textContent = fmtElapsed(nowSec - started);
+    }
+  });
+}
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -272,15 +298,25 @@ function renderSection(sec) {
     </div>` : '';
 
   const bodyHtml = rows.length ? rows.map(r => {
-    const schedTag = r.testing
-      ? '<span class="tag wait">检测中…</span>'
-      : (r.queued ? '<span class="tag wait">排队中</span>'
-      : (r.schedulable ? '<span class="tag ok">调度中</span>' : '<span class="tag bad">已暂停</span>'));
-    const hTag = healthTag(r.health_label, r.health_kind);
+    let dotCls = r.schedulable ? 'ok' : 'bad';
+    let schedText = r.schedulable ? '调度中' : '已暂停';
+    if (r.testing) {
+      dotCls = 'wait';
+      schedText = '检测中';
+    } else if (r.queued) {
+      dotCls = 'wait';
+      schedText = '排队中';
+    }
+    const hTag = r.testing
+      ? `<span class="tag wait">运行 <span data-timer-id="${r.id}">${fmtElapsed(Date.now() / 1000 - (r.testing_started_ts || Date.now() / 1000))}</span></span>`
+      : healthTag(r.health_label, r.health_kind);
+    const statusHtml = `<div class="status-line"><span class="sched-dot"><span class="dot ${dotCls}"></span>${schedText}</span>${hTag}</div>`;
     const scoreHtml = r.last_score !== null && r.last_score !== undefined
       ? `<span class="${scoreClass(r.last_score)}">${r.last_score} 分</span>`
       : '<span class="muted">未测</span>';
-    const lat = r.last_latency ? `${r.last_latency}s` : '-';
+    const lat = r.testing
+      ? `<span class="live-timer" data-timer-id="${r.id}">${fmtElapsed(Date.now() / 1000 - (r.testing_started_ts || Date.now() / 1000))}</span>`
+      : (r.last_latency ? `${r.last_latency}s` : '-');
     const lastTimeHtml = r.last_tested_at
       ? `<div>${esc(r.last_tested_at)}</div><div class="muted">${fmtRelative(r.last_test_ts)}</div>`
       : '<span class="muted">从未检测</span>';
@@ -298,7 +334,7 @@ function renderSection(sec) {
           : `<button class="primary" onclick="probeOne(${r.id})">开始测试</button>`));
     return `<tr>
       <td class="col-account"><b>#${r.id}</b> ${esc(r.name)}</td>
-      <td class="col-status nowrap"><div class="status-stack">${schedTag}${hTag}</div></td>
+      <td class="col-status nowrap">${statusHtml}</td>
       <td class="col-score nowrap">${scoreHtml}</td>
       <td class="col-latency nowrap">${lat}</td>
       <td class="col-time nowrap">${lastTimeHtml}</td>
@@ -377,7 +413,17 @@ async function loadData(force = false) {
        <span class="pill">及格线：${s.iq_pass_score} 分</span>
        <span class="pill">保底留号：${s.min_active_accounts} 个</span>
        ${recPill}`;
+    const nextTimers = {};
+    (d.group_sections || []).forEach(sec => {
+      (sec.accounts || []).forEach(r => {
+        if (r.testing && r.testing_started_ts > 0) {
+          nextTimers[String(r.id)] = r.testing_started_ts;
+        }
+      });
+    });
+    activeTimers = nextTimers;
     document.getElementById('sections').innerHTML = (d.group_sections || []).map(renderSection).join('');
+    tickLiveTimers();
   } catch (e) {
     toast('刷新失败：' + e.message);
   }
@@ -528,6 +574,7 @@ async function updateRepo() {
 
 loadData(true);
 setInterval(() => loadData(false), 4000);
+setInterval(tickLiveTimers, 1000);
 </script>
 </body>
 </html>
