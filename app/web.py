@@ -88,18 +88,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <span>测试模型</span>
       <input type="text" id="modelInput" class="model-input" list="modelOptions" placeholder="如 gpt-6.3-astra" />
       <datalist id="modelOptions"></datalist>
-      <span>测试档位</span>
-      <select id="levelSelect">
-        <option value="quick">轻量（12题）</option>
-        <option value="standard">标准（23题）</option>
-        <option value="full">完整（46题）</option>
-      </select>
       <span>推理强度</span>
       <select id="effortSelect">
         <option value="low">低</option>
         <option value="medium">中</option>
         <option value="high">高</option>
         <option value="xhigh">超高</option>
+      </select>
+      <span style="color:#475569;">|</span>
+      <span>题库与难度</span>
+      <select id="levelSelect">
+        <option value="quick">轻量（12题）</option>
+        <option value="standard">标准（23题）</option>
+        <option value="full">完整（46题）</option>
       </select>
     </div>
     <button onclick="toggleSettings()">全局设置</button>
@@ -153,7 +154,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <script>
 const toast = (t) => { document.getElementById('toast').textContent = t || ''; };
 const scoreClass = (s) => s === null || s === undefined ? '' : (s >= 75 ? 'score-hi' : (s >= 50 ? 'score-mid' : 'score-low'));
-const LEVEL_ZH = { quick: '轻量', standard: '标准', full: '完整' };
+const LEVEL_ZH = { quick: '轻量（12题）', standard: '标准（23题）', full: '完整（46题）' };
 const EFFORT_ZH = { low: '低', medium: '中', high: '高', xhigh: '超高' };
 const fmtLevel = (v) => LEVEL_ZH[v] || v;
 const fmtEffort = (v) => EFFORT_ZH[v] || v;
@@ -227,9 +228,8 @@ function renderSection(sec) {
   const customMode = (sec.group_settings && sec.group_settings.customized) ? '独立' : '默认';
   const customTag = `
     <span class="tag muted-tag">${customMode}配置</span>
-    <span class="tag muted-tag">模型：${esc(gs.model)}</span>
-    <span class="tag muted-tag">题库档位：${esc(fmtLevel(gs.level))}</span>
-    <span class="tag muted-tag">推理强度：${esc(fmtEffort(gs.reasoning_effort))}</span>
+    <span class="tag muted-tag">模型：${esc(gs.model)}（推理：${esc(fmtEffort(gs.reasoning_effort))}）</span>
+    <span class="tag muted-tag">题库：${esc(fmtLevel(gs.level))}</span>
     <span class="tag muted-tag">间隔：每 ${gs.interval_minutes} 分钟</span>`;
   const autoBtn = sec.auto_enabled
     ? `<button class="warn" onclick="setGroupAuto('${gkey}', false)">停止自动测试</button>`
@@ -249,20 +249,20 @@ function renderSection(sec) {
           <input type="text" class="gs-model model-input" list="modelOptions" value="${esc(gs.model || '')}" oninput="captureDraft('${gkey}')" />
         </div>
         <div class="field">
-          <label>本组测试档位</label>
-          <select class="gs-level" onchange="captureDraft('${gkey}')">
-            <option value="quick" ${gs.level === 'quick' ? 'selected' : ''}>轻量（12题）</option>
-            <option value="standard" ${gs.level === 'standard' ? 'selected' : ''}>标准（23题）</option>
-            <option value="full" ${gs.level === 'full' ? 'selected' : ''}>完整（46题）</option>
-          </select>
-        </div>
-        <div class="field">
           <label>本组推理强度</label>
           <select class="gs-effort" onchange="captureDraft('${gkey}')">
             <option value="low" ${gs.reasoning_effort === 'low' ? 'selected' : ''}>低</option>
             <option value="medium" ${gs.reasoning_effort === 'medium' ? 'selected' : ''}>中</option>
             <option value="high" ${gs.reasoning_effort === 'high' ? 'selected' : ''}>高</option>
             <option value="xhigh" ${gs.reasoning_effort === 'xhigh' ? 'selected' : ''}>超高</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>本组题库与难度</label>
+          <select class="gs-level" onchange="captureDraft('${gkey}')">
+            <option value="quick" ${gs.level === 'quick' ? 'selected' : ''}>轻量（12题）</option>
+            <option value="standard" ${gs.level === 'standard' ? 'selected' : ''}>标准（23题）</option>
+            <option value="full" ${gs.level === 'full' ? 'selected' : ''}>完整（46题）</option>
           </select>
         </div>
         <button class="primary" onclick="saveGroupSettings('${gkey}')">保存本组设置</button>
