@@ -188,7 +188,6 @@ def run_ccfp_iq(
         "--timeout",
         str(max(30, timeout_seconds)),
         "--json",
-        "--no-record",
     ]
     if reasoning_effort:
         cmd.extend(["--reasoning-effort", reasoning_effort])
