@@ -1,0 +1,231 @@
+"""Minimal HTTP client for Sub2API Admin API using Python standard library.
+
+All account tests are delegated to Sub2API's own `/api/v1/admin/accounts/:id/test`
+endpoint so traffic always exits through each account's originally bound proxy/IP.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class AccountInfo:
+    id: int
+    name: str
+    platform: str
+    account_type: str
+    status: str
+    schedulable: bool
+    notes: str
+    error_message: str
+    rate_limit_reset_at: str | None
+    temp_unschedulable_until: str | None
+
+
+@dataclass(frozen=True)
+class AccountTestResult:
+    ok: bool
+    text: str
+    error: str
+    elapsed_seconds: float
+    model: str
+    rate_limited: bool
+
+
+def _is_rate_limit_error(message: str) -> bool:
+    lowered = message.lower()
+    keywords = (
+        "rate limit",
+        "rate_limit",
+        "too many requests",
+        "429",
+        "quota",
+        "overloaded",
+        "capacity",
+    )
+    return any(k in lowered for k in keywords)
+
+
+class Sub2APIClient:
+    def __init__(self, base_url: str, admin_api_key: str, default_timeout: int = 30) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.admin_api_key = admin_api_key
+        self.default_timeout = default_timeout
+
+    def _headers(self, accept: str = "application/json") -> dict[str, str]:
+        headers = {
+            "Accept": accept,
+            "Content-Type": "application/json",
+            "User-Agent": "sub2api-guard/1.0",
+        }
+        if self.admin_api_key:
+            headers["x-api-key"] = self.admin_api_key
+        return headers
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        timeout: int | None = None,
+    ) -> dict[str, Any]:
+        url = f"{self.base_url}{path}"
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout or self.default_timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            raise RuntimeError(f"HTTP {exc.code} on {method} {path}: {body[:300]}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Network error on {method} {path}: {exc.reason}") from exc
+
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Invalid JSON from {method} {path}: {raw[:200]}") from exc
+        if isinstance(parsed, dict):
+            return parsed
+        raise RuntimeError(f"Unexpected response type from {method} {path}")
+
+    def list_accounts(self, platform: str | None = None) -> list[AccountInfo]:
+        accounts: list[AccountInfo] = []
+        page = 1
+        page_size = 100
+
+        while True:
+            params: dict[str, Any] = {"page": page, "page_size": page_size, "sort_by": "id", "sort_order": "asc"}
+            if platform:
+                params["platform"] = platform
+            query = urllib.parse.urlencode(params)
+            body = self._request_json("GET", f"/api/v1/admin/accounts?{query}")
+            data = body.get("data") or {}
+            items = data.get("items") or []
+            if not isinstance(items, list) or not items:
+                break
+
+            for item in items:
+                accounts.append(
+                    AccountInfo(
+                        id=int(item["id"]),
+                        name=str(item.get("name") or f"account-{item['id']}"),
+                        platform=str(item.get("platform") or "").lower(),
+                        account_type=str(item.get("type") or ""),
+                        status=str(item.get("status") or "").lower(),
+                        schedulable=bool(item.get("schedulable", False)),
+                        notes=str(item.get("notes") or ""),
+                        error_message=str(item.get("error_message") or ""),
+                        rate_limit_reset_at=item.get("rate_limit_reset_at"),
+                        temp_unschedulable_until=item.get("temp_unschedulable_until"),
+                    )
+                )
+
+            total = int(data.get("total") or len(accounts))
+            if len(accounts) >= total or len(items) < page_size:
+                break
+            page += 1
+
+        return accounts
+
+    def set_schedulable(self, account_id: int, schedulable: bool) -> None:
+        self._request_json(
+            "POST",
+            f"/api/v1/admin/accounts/{account_id}/schedulable",
+            payload={"schedulable": bool(schedulable)},
+        )
+
+    def update_notes(self, account_id: int, notes: str) -> None:
+        self._request_json(
+            "PUT",
+            f"/api/v1/admin/accounts/{account_id}",
+            payload={"notes": notes},
+        )
+
+    def get_today_stats(self, account_id: int) -> dict[str, Any]:
+        body = self._request_json("GET", f"/api/v1/admin/accounts/{account_id}/today-stats")
+        data = body.get("data")
+        return data if isinstance(data, dict) else {}
+
+    def test_account(
+        self,
+        account_id: int,
+        prompt: str,
+        model_id: str = "",
+        timeout: int = 90,
+    ) -> AccountTestResult:
+        url = f"{self.base_url}/api/v1/admin/accounts/{account_id}/test"
+        payload: dict[str, Any] = {"prompt": prompt}
+        if model_id:
+            payload["model_id"] = model_id
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers=self._headers(accept="text/event-stream"),
+            method="POST",
+        )
+
+        start = time.monotonic()
+        chunks: list[str] = []
+        error_text = ""
+        model_used = model_id
+        completed = False
+        success = False
+
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    event_raw = line[5:].strip()
+                    if not event_raw or event_raw == "[DONE]":
+                        continue
+                    try:
+                        event = json.loads(event_raw)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+
+                    ev_type = str(event.get("type") or "")
+                    if ev_type == "test_start":
+                        if event.get("model"):
+                            model_used = str(event["model"])
+                    elif ev_type == "content":
+                        text = event.get("text")
+                        if text:
+                            chunks.append(str(text))
+                    elif ev_type == "error":
+                        err = event.get("error") or event.get("text") or "unknown test error"
+                        error_text = str(err)
+                    elif ev_type == "test_complete":
+                        completed = True
+                        success = bool(event.get("success", False))
+                        if not success and event.get("error"):
+                            error_text = str(event["error"])
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            error_text = f"HTTP {exc.code}: {body[:300]}"
+        except Exception as exc:  # noqa: BLE001
+            error_text = str(exc)
+
+        elapsed = round(time.monotonic() - start, 2)
+        combined_text = "".join(chunks).strip()
+        ok = (completed and success) or (not completed and not error_text and bool(combined_text))
+        return AccountTestResult(
+            ok=ok,
+            text=combined_text,
+            error=error_text,
+            elapsed_seconds=elapsed,
+            model=model_used,
+            rate_limited=_is_rate_limit_error(error_text),
+        )

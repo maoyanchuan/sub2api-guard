@@ -1,0 +1,16 @@
+services:
+  sub2api-guard:
+    build: .
+    container_name: sub2api-guard
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./state:/data
+    networks:
+      - sub2api-network
+
+networks:
+  sub2api-network:
+    external: true
+    name: deploy_sub2api-network

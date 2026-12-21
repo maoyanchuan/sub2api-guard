@@ -1,0 +1,14 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# Runtime state
+state/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
