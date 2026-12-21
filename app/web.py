@@ -35,10 +35,17 @@ HTML_PAGE = """<!DOCTYPE html>
   .card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
   .card h2 { font-size: 15px; margin: 0; color: #f1f5f9; display: flex; align-items: center; gap: 8px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #1f2937; vertical-align: middle; }
+  table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #1f2937; vertical-align: middle; overflow-wrap: anywhere; }
   th { color: #94a3b8; font-weight: 500; white-space: nowrap; }
-  td.nowrap { white-space: nowrap; }
+  td.nowrap { white-space: nowrap; overflow-wrap: normal; }
+  th.col-account, td.col-account { width: 22%; }
+  th.col-status, td.col-status { width: 9%; }
+  th.col-score, td.col-score { width: 8%; }
+  th.col-latency, td.col-latency { width: 7%; }
+  th.col-time, td.col-time { width: 14%; }
+  th.col-result, td.col-result { width: 24%; }
+  th.col-action, td.col-action { width: 16%; text-align: right; }
   .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
   .tag.ok { background: #052e16; color: #86efac; }
   .tag.bad { background: #450a0a; color: #fca5a5; }
@@ -48,7 +55,7 @@ HTML_PAGE = """<!DOCTYPE html>
   .score-mid { color: #facc15; font-weight: 700; white-space: nowrap; }
   .score-low { color: #f87171; font-weight: 700; white-space: nowrap; }
   .muted { color: #94a3b8; font-size: 12px; }
-  .actions { display: flex; gap: 6px; flex-wrap: nowrap; }
+  .actions { display: flex; gap: 6px; flex-wrap: nowrap; justify-content: flex-end; }
   .msg { font-size: 12px; color: #93c5fd; margin-left: 8px; }
   @media (max-width: 900px) { table { display: block; overflow-x: auto; } }
 </style>
@@ -106,16 +113,16 @@ function renderSection(sec) {
       : '<span class="muted">从未检测</span>';
     const res = esc(r.last_result || '尚未检测');
     const toggleBtn = r.schedulable
-      ? `<button class="warn" onclick="toggleSched(${r.id}, false)">暂停</button>`
-      : `<button class="ok" onclick="toggleSched(${r.id}, true)">恢复</button>`;
+      ? `<button class="warn" title="暂停该账号在主程序中的调度（不影响测智商）" onclick="toggleSched(${r.id}, false)">暂停调度</button>`
+      : `<button class="ok" title="恢复该账号在主程序中的调度" onclick="toggleSched(${r.id}, true)">恢复调度</button>`;
     return `<tr>
-      <td><b>#${r.id}</b> ${esc(r.name)}</td>
-      <td class="nowrap">${schedTag}</td>
-      <td class="nowrap">${scoreHtml}</td>
-      <td class="nowrap">${lat}</td>
-      <td class="nowrap">${lastTimeHtml}</td>
-      <td>${res}</td>
-      <td class="nowrap"><div class="actions">
+      <td class="col-account"><b>#${r.id}</b> ${esc(r.name)}</td>
+      <td class="col-status nowrap">${schedTag}</td>
+      <td class="col-score nowrap">${scoreHtml}</td>
+      <td class="col-latency nowrap">${lat}</td>
+      <td class="col-time nowrap">${lastTimeHtml}</td>
+      <td class="col-result">${res}</td>
+      <td class="col-action nowrap"><div class="actions">
         <button class="primary" ${r.testing || r.queued ? 'disabled' : ''} onclick="probeOne(${r.id})">立即测智商</button>
         ${toggleBtn}
       </div></td>
@@ -129,7 +136,7 @@ function renderSection(sec) {
     <table>
       <thead>
         <tr>
-          <th>账号</th><th>调度状态</th><th>最近得分</th><th>耗时</th><th>上次检测时间</th><th>最近结果</th><th>操作</th>
+          <th class="col-account">账号</th><th class="col-status">调度状态</th><th class="col-score">最近得分</th><th class="col-latency">耗时</th><th class="col-time">上次检测时间</th><th class="col-result">最近结果</th><th class="col-action">操作</th>
         </tr>
       </thead>
       <tbody>${bodyHtml}</tbody>
