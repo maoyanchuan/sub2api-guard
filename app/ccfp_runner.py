@@ -9,10 +9,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,7 @@ def run_ccfp_iq(
     reasoning_effort: str = "high",
     concurrency: int = 1,
     timeout_seconds: int = 180,
+    cancel_event: threading.Event | None = None,
 ) -> CcfpResult:
     bin_path = Path(ccfp_dir) / "bin" / "ccfp.js"
     if not bin_path.exists():
@@ -196,28 +198,60 @@ def run_ccfp_iq(
     env["CCFP_API_KEY"] = api_key
 
     start = time.monotonic()
+    deadline = start + timeout_seconds + 60
+    proc: subprocess.Popen[str] | None = None
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             cmd,
             env=env,
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout_seconds + 60,
-            check=False,
         )
-    except subprocess.TimeoutExpired:
-        elapsed = round(time.monotonic() - start, 2)
-        return CcfpResult(
-            ok=False,
-            score=None,
-            verdict="timeout",
-            elapsed_seconds=elapsed,
-            error=f"上游测智商超时（>{timeout_seconds}s）",
-            rate_limited=False,
-            summary="测试超时",
-            raw={},
-        )
+        while proc.poll() is None:
+            if cancel_event is not None and cancel_event.is_set():
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                elapsed = round(time.monotonic() - start, 2)
+                return CcfpResult(
+                    ok=False,
+                    score=None,
+                    verdict="cancelled",
+                    elapsed_seconds=elapsed,
+                    error="已手动终止测试",
+                    rate_limited=False,
+                    summary="已手动终止",
+                    raw={},
+                )
+            if time.monotonic() >= deadline:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3)
+                elapsed = round(time.monotonic() - start, 2)
+                return CcfpResult(
+                    ok=False,
+                    score=None,
+                    verdict="timeout",
+                    elapsed_seconds=elapsed,
+                    error=f"上游测智商超时（>{timeout_seconds}s）",
+                    rate_limited=False,
+                    summary="测试超时",
+                    raw={},
+                )
+            time.sleep(0.25)
+
+        stdout_text, stderr_text = proc.communicate(timeout=5)
+        returncode = proc.returncode
     except Exception as exc:  # noqa: BLE001
+        if proc is not None and proc.poll() is None:
+            proc.kill()
         elapsed = round(time.monotonic() - start, 2)
         return CcfpResult(
             ok=False,
@@ -231,11 +265,11 @@ def run_ccfp_iq(
         )
 
     elapsed = round(time.monotonic() - start, 2)
-    combined_err = (proc.stderr or "").strip()
-    parsed = _parse_json_output(proc.stdout)
+    combined_err = (stderr_text or "").strip()
+    parsed = _parse_json_output(stdout_text)
 
     if parsed is None:
-        err_msg = (combined_err or proc.stdout or f"exit code {proc.returncode}").strip()[:280]
+        err_msg = (combined_err or stdout_text or f"exit code {returncode}").strip()[:280]
         return CcfpResult(
             ok=False,
             score=None,
@@ -253,7 +287,7 @@ def run_ccfp_iq(
     flags = parsed.get("flags") or []
     flag_msgs = [str(f.get("message") or "") for f in flags if isinstance(f, dict) and f.get("message")]
     label = str(parsed.get("label") or "")
-    ok = (proc.returncode in (0, 2)) and not err_field and score is not None
+    ok = (returncode in (0, 2)) and not err_field and score is not None
     tps = parsed.get("tokens_per_second")
     summary = label or verdict or ""
     if score is not None:

@@ -73,6 +73,8 @@ def classify_health_badge(
         return {"label": "限流", "kind": "bad"}
     if any(k in text for k in ("超时", "timeout", "timed out")):
         return {"label": "超时", "kind": "warn"}
+    if any(k in text for k in ("已终止", "cancelled", "已手动终止")):
+        return {"label": "已终止", "kind": "muted"}
     if any(k in text for k in ("降智", "downgraded", "downgrade", "未达标")):
         return {"label": "降智", "kind": "bad"}
     if any(k in text for k in ("偏慢", "降速")):
@@ -169,6 +171,7 @@ class AccountGuard:
         self._queue_lock = threading.Lock()
         self._queue: deque[ProbeJob] = deque()
         self._current_account_id: int | None = None
+        self._current_cancel_event: threading.Event | None = None
         self._last_update_msg: str = ""
 
     def effective_settings(self) -> dict[str, Any]:
@@ -444,7 +447,14 @@ class AccountGuard:
                 logger.warning("Account %s (%s) abnormal status: %s", acc.id, acc.name, acc.status)
                 self._pause_account(acc, reason, accounts, groups_map)
 
-    def _run_targeted_ccfp(self, acc: AccountInfo, model_id: str, level: str, reasoning_effort: str) -> CcfpResult:
+    def _run_targeted_ccfp(
+        self,
+        acc: AccountInfo,
+        model_id: str,
+        level: str,
+        reasoning_effort: str,
+        cancel_event: threading.Event | None = None,
+    ) -> CcfpResult:
         if self._probe_runner is not None:
             return self._probe_runner(acc.id, model_id, level)
 
@@ -467,6 +477,7 @@ class AccountGuard:
                 reasoning_effort=reasoning_effort,
                 concurrency=self.config.ccfp_concurrency,
                 timeout_seconds=self.config.test_timeout_seconds,
+                cancel_event=cancel_event,
             )
         finally:
             try:
@@ -478,6 +489,18 @@ class AccountGuard:
                     self.client.set_schedulable(acc.id, False)
                 except Exception as exc:  # noqa: BLE001
                     logger.error("Failed to restore schedulable=false for account %s: %s", acc.id, exc)
+
+    def cancel_probe(self, account_id: int) -> str:
+        """Cancel a running probe or remove an account from the pending queue."""
+        if self._current_account_id == account_id and self._current_cancel_event is not None:
+            self._current_cancel_event.set()
+            return "cancelling"
+        with self._queue_lock:
+            before = len(self._queue)
+            self._queue = deque(j for j in self._queue if j.account_id != account_id)
+            if len(self._queue) < before:
+                return "dequeued"
+        return "not_found"
 
     def run_single_probe(
         self,
@@ -494,11 +517,33 @@ class AccountGuard:
         use_level = level if level in VALID_LEVELS else settings["ccfp_level"]
         use_effort = reasoning_effort if reasoning_effort in VALID_EFFORTS else settings["ccfp_reasoning_effort"]
 
+        cancel_event = threading.Event()
         with self._probe_lock:
             self._current_account_id = acc.id
+            self._current_cancel_event = cancel_event
             try:
                 st = self.state.account_state(acc.id)
-                res = self._run_targeted_ccfp(acc, use_model, use_level, use_effort)
+                res = self._run_targeted_ccfp(acc, use_model, use_level, use_effort, cancel_event=cancel_event)
+
+                if res.verdict == "cancelled":
+                    st["last_test_ts"] = now_ts
+                    st["last_tested_at"] = _now_iso()
+                    st["last_latency"] = res.elapsed_seconds
+                    st["last_verdict"] = "cancelled"
+                    st["last_result"] = f"已手动终止测试（耗时 {res.elapsed_seconds}s）"
+                    self.state.save()
+                    logger.info("Probe CANCELLED by user for account %s (%s)", acc.id, acc.name)
+                    return {
+                        "account_id": acc.id,
+                        "name": acc.name,
+                        "ok": False,
+                        "cancelled": True,
+                        "score": st.get("last_score"),
+                        "verdict": "cancelled",
+                        "latency_seconds": res.elapsed_seconds,
+                        "reason": "已手动终止测试",
+                        "fail_streak": st["fail_streak"],
+                    }
 
                 st["last_test_ts"] = now_ts
                 st["last_tested_at"] = _now_iso()
@@ -567,6 +612,7 @@ class AccountGuard:
                 }
             finally:
                 self._current_account_id = None
+                self._current_cancel_event = None
 
     def enqueue_probe(
         self,

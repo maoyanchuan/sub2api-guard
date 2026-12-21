@@ -162,6 +162,7 @@ let settingsLoaded = false;
 let openGroupSettings = new Set();
 let groupDrafts = {};
 let lastModelOptionsKey = '';
+let pendingStarts = {}; // accountId -> { timer, countdownTimer, seconds, params }
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -287,6 +288,14 @@ function renderSection(sec) {
     const toggleBtn = r.schedulable
       ? `<button class="warn" title="暂停该账号在主程序中的调度（不影响测智商）" onclick="toggleSched(${r.id}, false)">暂停调度</button>`
       : `<button class="ok" title="恢复该账号在主程序中的调度" onclick="toggleSched(${r.id}, true)">恢复调度</button>`;
+    const pending = pendingStarts[r.id];
+    const actionProbeBtn = pending
+      ? `<button class="warn" onclick="cancelPendingStart(${r.id})">取消 (${pending.seconds}s)</button>`
+      : (r.testing
+        ? `<button class="warn" onclick="cancelProbe(${r.id})">终止测试</button>`
+        : (r.queued
+          ? `<button class="warn" onclick="cancelProbe(${r.id})">取消排队</button>`
+          : `<button class="primary" onclick="probeOne(${r.id})">开始测试</button>`));
     return `<tr>
       <td class="col-account"><b>#${r.id}</b> ${esc(r.name)}</td>
       <td class="col-status nowrap"><div class="status-stack">${schedTag}${hTag}</div></td>
@@ -295,7 +304,7 @@ function renderSection(sec) {
       <td class="col-time nowrap">${lastTimeHtml}</td>
       <td class="col-result">${res}</td>
       <td class="col-action nowrap"><div class="actions">
-        <button class="primary" ${r.testing || r.queued ? 'disabled' : ''} onclick="probeOne(${r.id})">开始测试</button>
+        ${actionProbeBtn}
         ${toggleBtn}
       </div></td>
     </tr>`;
@@ -382,14 +391,53 @@ function chosenProbeParams() {
   };
 }
 
-async function probeOne(id) {
+function probeOne(id) {
+  if (pendingStarts[id]) return;
   const p = chosenProbeParams();
-  toast(`已提交账号 #${id} 测试（${p.model} · ${fmtLevel(p.level)} · ${fmtEffort(p.reasoning_effort)}）…`);
-  await fetch(`/api/accounts/${id}/probe`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(p),
-  });
+  const entry = { seconds: 3, params: p, timer: null, countdownTimer: null };
+  pendingStarts[id] = entry;
+  toast(`账号 #${id} 将在 3 秒后开始测试，再点“取消”可撤回…`);
+  entry.countdownTimer = setInterval(() => {
+    entry.seconds -= 1;
+    if (entry.seconds > 0) {
+      toast(`账号 #${id} 将在 ${entry.seconds} 秒后开始测试，再点“取消”可撤回…`);
+      loadData(true);
+    }
+  }, 1000);
+  entry.timer = setTimeout(async () => {
+    clearInterval(entry.countdownTimer);
+    delete pendingStarts[id];
+    toast(`已提交账号 #${id} 测试（${p.model} · ${fmtLevel(p.level)} · ${fmtEffort(p.reasoning_effort)}）…`);
+    await fetch(`/api/accounts/${id}/probe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(p),
+    });
+    await loadData(true);
+  }, 3000);
+  loadData(true);
+}
+
+function cancelPendingStart(id) {
+  const entry = pendingStarts[id];
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  clearInterval(entry.countdownTimer);
+  delete pendingStarts[id];
+  toast(`已取消账号 #${id} 的测试（未发送任何请求）`);
+  loadData(true);
+}
+
+async function cancelProbe(id) {
+  const res = await fetch(`/api/accounts/${id}/cancel`, { method: 'POST' });
+  const d = await res.json();
+  if (d.status === 'cancelling') {
+    toast(`正在终止账号 #${id} 的测试…`);
+  } else if (d.status === 'dequeued') {
+    toast(`已取消账号 #${id} 的排队`);
+  } else {
+    toast(`账号 #${id} 当前没有运行中或排队中的测试`);
+  }
   await loadData(true);
 }
 
@@ -584,6 +632,10 @@ def _make_handler(guard: AccountGuard):
                         reasoning_effort=body.get("reasoning_effort"),
                     )
                     self._send_json(200, {"ok": True, "enqueued": enqueued})
+                    return
+                if parts[3] == "cancel":
+                    status = guard.cancel_probe(account_id)
+                    self._send_json(200, {"ok": True, "status": status})
                     return
                 if parts[3] == "schedulable":
                     try:
