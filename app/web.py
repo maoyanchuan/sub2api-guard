@@ -133,7 +133,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="field">
         <label for="cfgIntervalMin">默认每测 1 个号的间隔（分钟）</label>
         <input type="number" id="cfgIntervalMin" min="5" max="1440" step="5" />
-        <span class="hint">自动测试是逐个轮流跑：例如 7 个号、30 分钟测 1 个，约 3.5 小时轮完一圈；各分组可在“本组设置”单独覆盖</span>
+        <span class="hint">定时轮巡是按间隔逐个轮流跑：例如 7 个号、30 分钟测 1 个，约 3.5 小时轮完一圈；各分组可在“本组设置”单独覆盖</span>
       </div>
       <div class="field">
         <label for="cfgPassScore">智商及格线（0–100 分）</label>
@@ -250,7 +250,7 @@ function renderSection(sec) {
   const rows = sec.accounts || [];
   const gkey = sec.key;
   const gs = groupDrafts[gkey] || sec.group_settings || {};
-  const autoTag = sec.auto_enabled ? '<span class="tag wait">自动测试运行中</span>' : '<span class="tag muted-tag">自动测试已关闭</span>';
+  const autoTag = sec.auto_enabled ? '<span class="tag wait">定时轮巡：开</span>' : '<span class="tag muted-tag">定时轮巡：关</span>';
   const cycleHint = fmtCycle(gs.interval_minutes || 30, rows.length);
   const customMode = (sec.group_settings && sec.group_settings.customized) ? '独立' : '默认';
   const customTag = `
@@ -259,9 +259,9 @@ function renderSection(sec) {
     <span class="tag muted-tag">题库：${esc(fmtLevel(gs.level))}</span>
     <span class="tag muted-tag">间隔：每 ${gs.interval_minutes} 分钟</span>`;
   const autoBtn = sec.auto_enabled
-    ? `<button class="warn" onclick="setGroupAuto('${gkey}', false)">停止自动测试</button>`
-    : `<button class="ok" onclick="setGroupAuto('${gkey}', true)">开始整组自动测试</button>`;
-  const runOnceBtn = `<button class="primary" onclick="probeGroupOnce('${gkey}')">整组测一轮</button>`;
+    ? `<button class="warn" title="关闭后停止按间隔自动轮流测试本组账号" onclick="setGroupAuto('${gkey}', false)">关闭定时轮巡</button>`
+    : `<button class="ok" title="开启后按本组间隔逐个轮流测试，不会立刻全测" onclick="setGroupAuto('${gkey}', true)">开启定时轮巡</button>`;
+  const runOnceBtn = `<button class="primary" title="立刻将本组全部账号依次加入测试队列各测一次" onclick="probeGroupOnce('${gkey}')">整组测一轮</button>`;
   const setBtn = `<button onclick="toggleGroupSettings('${gkey}')">${openGroupSettings.has(gkey) ? '收起本组设置' : '本组设置'}</button>`;
 
   const gsHtml = openGroupSettings.has(gkey) ? `
@@ -505,7 +505,7 @@ async function setGroupAuto(gkey, enabled) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ enabled }),
   });
-  toast(enabled ? '已开启该分组自动轮流测试' : '已停止该分组自动测试');
+  toast(enabled ? '已开启该分组定时轮巡（按间隔逐个轮流测）' : '已关闭该分组定时轮巡');
   await loadData(true);
 }
 
