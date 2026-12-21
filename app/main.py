@@ -33,11 +33,18 @@ def main() -> int:
     if args.dry_run:
         cfg = Config(**{**cfg.__dict__, "dry_run": True})
 
-    if not cfg.admin_api_key:
-        logging.error("SUB2API_ADMIN_API_KEY is required. Copy .env.example to .env and fill it in.")
+    if not cfg.admin_api_key and not (cfg.admin_email and cfg.admin_password):
+        logging.error(
+            "Provide either SUB2API_ADMIN_API_KEY (full-access) or SUB2API_ADMIN_EMAIL + SUB2API_ADMIN_PASSWORD in .env."
+        )
         return 2
 
-    client = Sub2APIClient(cfg.base_url, cfg.admin_api_key)
+    client = Sub2APIClient(
+        cfg.base_url,
+        admin_api_key=cfg.admin_api_key,
+        admin_email=cfg.admin_email,
+        admin_password=cfg.admin_password,
+    )
     state = StateStore(cfg.state_file)
     guard = AccountGuard(cfg, client, state)
 

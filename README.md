@@ -18,8 +18,9 @@
 
 ## 快速开始（部署在 192.168.1.53）
 
-1. 复制 `.env.example` 为 `.env`，填入你的管理员 API Key（`SUB2API_ADMIN_API_KEY`）。
-   - 注意：`.env` 已被 `.gitignore` 忽略，**不要提交到 GitHub**。
+1. 复制 `.env.example` 为 `.env`，选择一种认证方式填写（**不要提交到 GitHub**）：
+   - **方式 1（推荐）**：填写 `SUB2API_ADMIN_EMAIL` 和 `SUB2API_ADMIN_PASSWORD`，程序会在内网自动登录并自动续期，可直接调用主程序的单账号测智商接口。
+   - **方式 2（可选）**：填写全站权限的 `SUB2API_ADMIN_API_KEY`。
 2. 首次部署默认开启 `DRY_RUN=true`（**只测不暂停**），建议先试跑确认结果符合预期：
    ```bash
    docker compose up -d --build

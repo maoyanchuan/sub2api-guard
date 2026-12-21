@@ -34,6 +34,8 @@ def _parse_int_csv(value: str | None) -> tuple[int, ...]:
 class Config:
     base_url: str = "http://sub2api:8080"
     admin_api_key: str = ""
+    admin_email: str = ""
+    admin_password: str = ""
     target_platforms: tuple[str, ...] = ("openai",)
     target_account_ids: tuple[int, ...] = field(default_factory=tuple)
     test_model_id: str = ""
@@ -56,6 +58,8 @@ class Config:
         return cls(
             base_url=os.getenv("SUB2API_BASE_URL", "http://sub2api:8080").rstrip("/"),
             admin_api_key=os.getenv("SUB2API_ADMIN_API_KEY", "").strip(),
+            admin_email=os.getenv("SUB2API_ADMIN_EMAIL", "").strip(),
+            admin_password=os.getenv("SUB2API_ADMIN_PASSWORD", "").strip(),
             target_platforms=platforms,
             target_account_ids=_parse_int_csv(os.getenv("TARGET_ACCOUNT_IDS", "")),
             test_model_id=os.getenv("TEST_MODEL_ID", "").strip(),

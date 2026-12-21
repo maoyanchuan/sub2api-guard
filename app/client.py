@@ -54,10 +54,64 @@ def _is_rate_limit_error(message: str) -> bool:
 
 
 class Sub2APIClient:
-    def __init__(self, base_url: str, admin_api_key: str, default_timeout: int = 30) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        admin_api_key: str = "",
+        admin_email: str = "",
+        admin_password: str = "",
+        default_timeout: int = 30,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.admin_api_key = admin_api_key
+        self.admin_email = admin_email
+        self.admin_password = admin_password
         self.default_timeout = default_timeout
+        self._access_token: str = ""
+        self._token_expires_at: float = 0.0
+
+    def _uses_login_auth(self) -> bool:
+        return not self.admin_api_key and bool(self.admin_email and self.admin_password)
+
+    def _login(self) -> None:
+        url = f"{self.base_url}/api/v1/auth/login"
+        payload = {"email": self.admin_email, "password": self.admin_password}
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": "sub2api-guard/1.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.default_timeout) as resp:
+                raw = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+            raise RuntimeError(f"Admin login HTTP {exc.code}: {body[:200]}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Admin login network error: {exc.reason}") from exc
+
+        parsed = json.loads(raw)
+        data = parsed.get("data") if isinstance(parsed, dict) else None
+        token = (data or {}).get("access_token") if isinstance(data, dict) else ""
+        if not token:
+            raise RuntimeError("Admin login succeeded without access_token")
+        expires_in = int((data or {}).get("expires_in") or 3600)
+        self._access_token = str(token)
+        # Refresh 60 seconds early to avoid edge-of-expiry 401s
+        self._token_expires_at = time.time() + max(60, expires_in - 60)
+
+    def _ensure_auth(self, force_refresh: bool = False) -> None:
+        if self.admin_api_key:
+            return
+        if not self._uses_login_auth():
+            return
+        if force_refresh or not self._access_token or time.time() >= self._token_expires_at:
+            self._login()
 
     def _headers(self, accept: str = "application/json") -> dict[str, str]:
         headers = {
@@ -67,6 +121,8 @@ class Sub2APIClient:
         }
         if self.admin_api_key:
             headers["x-api-key"] = self.admin_api_key
+        elif self._access_token:
+            headers["Authorization"] = f"Bearer {self._access_token}"
         return headers
 
     def _request_json(
@@ -75,7 +131,9 @@ class Sub2APIClient:
         path: str,
         payload: dict[str, Any] | None = None,
         timeout: int | None = None,
+        _retried_auth: bool = False,
     ) -> dict[str, Any]:
+        self._ensure_auth()
         url = f"{self.base_url}{path}"
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
@@ -83,6 +141,9 @@ class Sub2APIClient:
             with urllib.request.urlopen(req, timeout=timeout or self.default_timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as exc:
+            if exc.code == 401 and self._uses_login_auth() and not _retried_auth:
+                self._ensure_auth(force_refresh=True)
+                return self._request_json(method, path, payload=payload, timeout=timeout, _retried_auth=True)
             body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
             raise RuntimeError(f"HTTP {exc.code} on {method} {path}: {body[:300]}") from exc
         except urllib.error.URLError as exc:
@@ -160,7 +221,9 @@ class Sub2APIClient:
         prompt: str,
         model_id: str = "",
         timeout: int = 90,
+        _retried_auth: bool = False,
     ) -> AccountTestResult:
+        self._ensure_auth()
         url = f"{self.base_url}/api/v1/admin/accounts/{account_id}/test"
         payload: dict[str, Any] = {"prompt": prompt}
         if model_id:
@@ -213,6 +276,9 @@ class Sub2APIClient:
                         if not success and event.get("error"):
                             error_text = str(event["error"])
         except urllib.error.HTTPError as exc:
+            if exc.code == 401 and self._uses_login_auth() and not _retried_auth:
+                self._ensure_auth(force_refresh=True)
+                return self.test_account(account_id, prompt, model_id=model_id, timeout=timeout, _retried_auth=True)
             body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
             error_text = f"HTTP {exc.code}: {body[:300]}"
         except Exception as exc:  # noqa: BLE001
