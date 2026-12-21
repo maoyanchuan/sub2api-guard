@@ -454,14 +454,13 @@ class AccountGuard:
 
         primary_rows: list[dict[str, Any]] = []
         cooldown_rows: list[dict[str, Any]] = []
+        grouped: dict[int, list[dict[str, Any]]] = {}
+        ungrouped_rows: list[dict[str, Any]] = []
 
         for acc in accounts:
             st = self.state.account_state(acc.id)
-            visible_groups = [
-                groups_map[gid].name
-                for gid in acc.group_ids
-                if gid != probe_gid and gid in groups_map
-            ]
+            visible_gids = [gid for gid in acc.group_ids if gid != probe_gid and gid in groups_map]
+            visible_groups = [groups_map[gid].name for gid in visible_gids]
             row = {
                 "id": acc.id,
                 "name": acc.name,
@@ -474,6 +473,7 @@ class AccountGuard:
                 "last_verdict": st.get("last_verdict") or "",
                 "last_result": st.get("last_result") or "",
                 "last_tested_at": st.get("last_tested_at") or "",
+                "last_test_ts": float(st.get("last_test_ts") or 0.0),
                 "fail_streak": int(st.get("fail_streak") or 0),
                 "paused_by_guard": bool(st.get("paused_by_guard")),
                 "testing": acc.id == current_id,
@@ -483,6 +483,37 @@ class AccountGuard:
                 primary_rows.append(row)
             else:
                 cooldown_rows.append(row)
+
+            if not visible_gids:
+                ungrouped_rows.append(row)
+            else:
+                for gid in visible_gids:
+                    grouped.setdefault(gid, []).append(row)
+
+        # Build sections sorted by active groups first, then inactive, then ungrouped
+        sections: list[dict[str, Any]] = []
+        for gid, rows in sorted(
+            grouped.items(),
+            key=lambda kv: (0 if groups_map[kv[0]].status == "active" else 1, kv[0]),
+        ):
+            g = groups_map[gid]
+            sections.append(
+                {
+                    "id": gid,
+                    "name": g.name,
+                    "status": g.status,
+                    "accounts": rows,
+                }
+            )
+        if ungrouped_rows:
+            sections.append(
+                {
+                    "id": None,
+                    "name": "未分组",
+                    "status": "ungrouped",
+                    "accounts": ungrouped_rows,
+                }
+            )
 
         return {
             "dry_run": self.config.dry_run,
@@ -496,6 +527,7 @@ class AccountGuard:
             "testing_account_id": current_id,
             "queued_ids": queued_ids,
             "last_update_msg": self._last_update_msg,
+            "group_sections": sections,
             "primary_accounts": primary_rows,
             "cooldown_accounts": cooldown_rows,
         }

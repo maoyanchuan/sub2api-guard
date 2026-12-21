@@ -16,16 +16,16 @@ HTML_PAGE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Sub2API 账号测智商面板</title>
 <style>
-  :root { color-scheme: light dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  :root { color-scheme: dark; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; }
   body { margin: 0; padding: 20px; background: #0f172a; color: #e2e8f0; }
-  .wrap { max-width: 1120px; margin: 0 auto; }
+  .wrap { max-width: 1220px; margin: 0 auto; }
   h1 { font-size: 20px; margin: 0 0 6px; }
   .sub { font-size: 13px; color: #94a3b8; margin-bottom: 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .pill { padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #1e293b; border: 1px solid #334155; }
   .pill.dry { background: #422006; border-color: #a16207; color: #fde047; }
   .pill.live { background: #052e16; border-color: #15803d; color: #86efac; }
-  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
-  button { cursor: pointer; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; padding: 6px 12px; border-radius: 8px; font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; align-items: center; }
+  button { cursor: pointer; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; padding: 6px 12px; border-radius: 8px; font-size: 13px; white-space: nowrap; }
   button:hover:not(:disabled) { background: #334155; }
   button.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
   button.primary:hover:not(:disabled) { background: #1d4ed8; }
@@ -33,21 +33,24 @@ HTML_PAGE = """<!DOCTYPE html>
   button.ok { background: #14532d; border-color: #16a34a; color: #bbf7d0; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; }
-  .card h2 { font-size: 15px; margin: 0 0 10px; color: #f1f5f9; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .card h2 { font-size: 15px; margin: 0; color: #f1f5f9; display: flex; align-items: center; gap: 8px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #1f2937; vertical-align: middle; }
-  th { color: #94a3b8; font-weight: 500; }
-  .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #1f2937; vertical-align: middle; }
+  th { color: #94a3b8; font-weight: 500; white-space: nowrap; }
+  td.nowrap { white-space: nowrap; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; }
   .tag.ok { background: #052e16; color: #86efac; }
   .tag.bad { background: #450a0a; color: #fca5a5; }
   .tag.wait { background: #1e3a8a; color: #93c5fd; }
-  .score-hi { color: #4ade80; font-weight: 700; }
-  .score-mid { color: #facc15; font-weight: 700; }
-  .score-low { color: #f87171; font-weight: 700; }
+  .tag.muted-tag { background: #1e293b; color: #cbd5e1; }
+  .score-hi { color: #4ade80; font-weight: 700; white-space: nowrap; }
+  .score-mid { color: #facc15; font-weight: 700; white-space: nowrap; }
+  .score-low { color: #f87171; font-weight: 700; white-space: nowrap; }
   .muted { color: #94a3b8; font-size: 12px; }
   .actions { display: flex; gap: 6px; flex-wrap: nowrap; }
   .msg { font-size: 12px; color: #93c5fd; margin-left: 8px; }
-  @media (max-width: 820px) { table { display: block; overflow-x: auto; } }
+  @media (max-width: 900px) { table { display: block; overflow-x: auto; } }
 </style>
 </head>
 <body>
@@ -56,34 +59,11 @@ HTML_PAGE = """<!DOCTYPE html>
   <div class="sub" id="meta">加载中…</div>
   <div class="bar">
     <button onclick="loadData()">刷新列表</button>
-    <button class="primary" onclick="probeCooldown()">检测全部冷却号</button>
+    <button class="primary" onclick="probeCooldown()">检测全部冷却 / 未分组号</button>
     <button onclick="updateRepo()">更新上游题库</button>
     <span class="msg" id="toast"></span>
   </div>
-
-  <div class="card">
-    <h2 id="primaryTitle">主力号池</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>账号</th><th>分组</th><th>调度状态</th><th>最近得分</th><th>耗时</th><th>最近结果</th><th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="primaryBody"></tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2 id="cooldownTitle">冷却 / 其他账号</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>账号</th><th>分组</th><th>调度状态</th><th>最近得分</th><th>耗时</th><th>最近结果</th><th>操作</th>
-        </tr>
-      </thead>
-      <tbody id="cooldownBody"></tbody>
-    </table>
-  </div>
+  <div id="sections"></div>
 </div>
 
 <script>
@@ -94,13 +74,24 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-function renderRows(tbodyId, rows) {
-  const tb = document.getElementById(tbodyId);
-  if (!rows.length) {
-    tb.innerHTML = '<tr><td colspan="7" class="muted">暂无账号</td></tr>';
-    return;
-  }
-  tb.innerHTML = rows.map(r => {
+function fmtRelative(ts) {
+  if (!ts || ts <= 0) return '';
+  const diff = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (diff < 60) return `${diff} 秒前`;
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
+  return `${Math.floor(diff / 86400)} 天前`;
+}
+
+function statusBadge(secStatus) {
+  if (secStatus === 'active') return '<span class="tag ok">启用中</span>';
+  if (secStatus === 'inactive') return '<span class="tag bad">已停用</span>';
+  return '<span class="tag muted-tag">未分组</span>';
+}
+
+function renderSection(sec) {
+  const rows = sec.accounts || [];
+  const bodyHtml = rows.length ? rows.map(r => {
     const schedTag = r.testing
       ? '<span class="tag wait">检测中…</span>'
       : (r.queued ? '<span class="tag wait">排队中</span>'
@@ -110,25 +101,40 @@ function renderRows(tbodyId, rows) {
       ? `<span class="${scoreClass(r.last_score)}">${r.last_score} 分</span>`
       : '<span class="muted">未测</span>';
     const lat = r.last_latency ? `${r.last_latency}s` : '-';
+    const lastTimeHtml = r.last_tested_at
+      ? `<div>${esc(r.last_tested_at)}</div><div class="muted">${fmtRelative(r.last_test_ts)}</div>`
+      : '<span class="muted">从未检测</span>';
     const res = esc(r.last_result || '尚未检测');
-    const tm = r.last_tested_at ? `<div class="muted">${esc(r.last_tested_at)}</div>` : '';
-    const groups = (r.groups && r.groups.length) ? esc(r.groups.join('、')) : '<span class="muted">未分组</span>';
     const toggleBtn = r.schedulable
       ? `<button class="warn" onclick="toggleSched(${r.id}, false)">暂停</button>`
       : `<button class="ok" onclick="toggleSched(${r.id}, true)">恢复</button>`;
     return `<tr>
       <td><b>#${r.id}</b> ${esc(r.name)}</td>
-      <td>${groups}</td>
-      <td>${schedTag}</td>
-      <td>${scoreHtml}</td>
-      <td>${lat}</td>
-      <td>${res}${tm}</td>
-      <td><div class="actions">
+      <td class="nowrap">${schedTag}</td>
+      <td class="nowrap">${scoreHtml}</td>
+      <td class="nowrap">${lat}</td>
+      <td class="nowrap">${lastTimeHtml}</td>
+      <td>${res}</td>
+      <td class="nowrap"><div class="actions">
         <button class="primary" ${r.testing || r.queued ? 'disabled' : ''} onclick="probeOne(${r.id})">立即测智商</button>
         ${toggleBtn}
       </div></td>
     </tr>`;
-  }).join('');
+  }).join('') : '<tr><td colspan="7" class="muted">暂无账号</td></tr>';
+
+  return `<div class="card">
+    <div class="card-head">
+      <h2>${esc(sec.name)}（${rows.length} 个） ${statusBadge(sec.status)}</h2>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>账号</th><th>调度状态</th><th>最近得分</th><th>耗时</th><th>上次检测时间</th><th>最近结果</th><th>操作</th>
+        </tr>
+      </thead>
+      <tbody>${bodyHtml}</tbody>
+    </table>
+  </div>`;
 }
 
 async function loadData() {
@@ -144,10 +150,8 @@ async function loadData() {
        <span class="pill">上游题库：v${esc(d.ccfp_version)}（${esc(d.ccfp_level)}）</span>
        <span class="pill">及格线：${d.iq_pass_score} 分</span>
        <span class="pill">保底留号：${d.min_active_accounts} 个</span>`;
-    document.getElementById('primaryTitle').textContent = `主力号池（${d.primary_accounts.length} 个）`;
-    document.getElementById('cooldownTitle').textContent = `冷却 / 其他账号（${d.cooldown_accounts.length} 个）`;
-    renderRows('primaryBody', d.primary_accounts);
-    renderRows('cooldownBody', d.cooldown_accounts);
+    const sections = d.group_sections || [];
+    document.getElementById('sections').innerHTML = sections.map(renderSection).join('');
   } catch (e) {
     toast('刷新失败：' + e.message);
   }
@@ -162,7 +166,7 @@ async function probeOne(id) {
 async function probeCooldown() {
   const res = await fetch('/api/probe-cooldown', { method: 'POST' });
   const d = await res.json();
-  toast(`已把 ${d.queued} 个冷却/暂停账号加入检测队列`);
+  toast(`已把 ${d.queued} 个冷却 / 未分组账号加入检测队列`);
   await loadData();
 }
 

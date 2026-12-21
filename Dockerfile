@@ -1,11 +1,12 @@
 FROM python:3.12-alpine
 
-# Install Node.js (>=20) and git so we can pull upstream HoneyMeta/ccfingerprint IQ probes
-RUN apk add --no-cache nodejs npm git
+# Install Node.js (>=20), git, and timezone data for Asia/Shanghai timestamps
+RUN apk add --no-cache nodejs npm git tzdata
 
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
+    TZ=Asia/Shanghai \
     STATE_FILE=/data/state.json \
     CCFP_DIR=/opt/ccfingerprint \
     WEB_PORT=8090
