@@ -224,9 +224,13 @@ function renderSection(sec) {
   const gs = groupDrafts[gkey] || sec.group_settings || {};
   const autoTag = sec.auto_enabled ? '<span class="tag wait">自动测试运行中</span>' : '<span class="tag muted-tag">自动测试已关闭</span>';
   const cycleHint = fmtCycle(gs.interval_minutes || 30, rows.length);
-  const customTag = (sec.group_settings && sec.group_settings.customized)
-    ? `<span class="tag muted-tag">独立配置：${esc(gs.model)} · ${esc(fmtLevel(gs.level))} · ${esc(fmtEffort(gs.reasoning_effort))} · 每 ${gs.interval_minutes} 分钟</span>`
-    : `<span class="tag muted-tag">继承默认：${esc(gs.model)} · ${esc(fmtLevel(gs.level))} · ${esc(fmtEffort(gs.reasoning_effort))} · 每 ${gs.interval_minutes} 分钟</span>`;
+  const customMode = (sec.group_settings && sec.group_settings.customized) ? '独立' : '默认';
+  const customTag = `
+    <span class="tag muted-tag">${customMode}配置</span>
+    <span class="tag muted-tag">模型：${esc(gs.model)}</span>
+    <span class="tag muted-tag">题库档位：${esc(fmtLevel(gs.level))}</span>
+    <span class="tag muted-tag">推理强度：${esc(fmtEffort(gs.reasoning_effort))}</span>
+    <span class="tag muted-tag">间隔：每 ${gs.interval_minutes} 分钟</span>`;
   const autoBtn = sec.auto_enabled
     ? `<button class="warn" onclick="setGroupAuto('${gkey}', false)">停止自动测试</button>`
     : `<button class="ok" onclick="setGroupAuto('${gkey}', true)">开始整组自动测试</button>`;

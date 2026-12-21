@@ -545,7 +545,7 @@ class AccountGuard:
                         self._pause_account(acc, failure_reason, all_accounts, groups_map)
                 else:
                     st["fail_streak"] = 0
-                    detail = f"正常 | 得分 {res.score}，耗时 {res.elapsed_seconds}s（{use_model} · {LEVEL_ZH.get(use_level, use_level)} · {EFFORT_ZH.get(use_effort, use_effort)}）"
+                    detail = f"正常 | 得分 {res.score}，耗时 {res.elapsed_seconds}s（模型：{use_model}，档位：{LEVEL_ZH.get(use_level, use_level)}，推理：{EFFORT_ZH.get(use_effort, use_effort)}）"
                     st["last_result"] = detail
                     logger.info("Probe PASSED for account %s (%s): %s", acc.id, acc.name, detail)
                     if is_primary and bool(st.get("paused_by_guard")) and settings["auto_recover"]:
