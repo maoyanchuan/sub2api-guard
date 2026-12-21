@@ -9,7 +9,7 @@ from typing import Any
 
 from app.guard import AccountGuard
 
-HTML_PAGE = """<!DOCTYPE html>
+HTML_PAGE = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -40,6 +40,9 @@ HTML_PAGE = """<!DOCTYPE html>
   .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; font-size: 13px; margin-bottom: 12px; }
   .group-settings { background: #0b1220; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; margin-bottom: 12px; }
   .group-settings-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+  .group-settings-row .field { justify-content: flex-start; }
+  .group-settings-row input, .group-settings-row select, .group-settings-row button { height: 32px; box-sizing: border-box; }
+  .group-cycle-hint { margin-top: 8px; color: #94a3b8; font-size: 12px; }
   .field { display: flex; flex-direction: column; gap: 5px; }
   .field label { color: #cbd5e1; font-size: 12px; }
   .field .hint { color: #94a3b8; font-size: 11px; line-height: 1.4; }
@@ -150,6 +153,10 @@ HTML_PAGE = """<!DOCTYPE html>
 <script>
 const toast = (t) => { document.getElementById('toast').textContent = t || ''; };
 const scoreClass = (s) => s === null || s === undefined ? '' : (s >= 75 ? 'score-hi' : (s >= 50 ? 'score-mid' : 'score-low'));
+const LEVEL_ZH = { quick: '轻量', standard: '标准', full: '完整' };
+const EFFORT_ZH = { low: '低', medium: '中', high: '高', xhigh: '超高' };
+const fmtLevel = (v) => LEVEL_ZH[v] || v;
+const fmtEffort = (v) => EFFORT_ZH[v] || v;
 let settingsLoaded = false;
 let openGroupSettings = new Set();
 let groupDrafts = {};
@@ -218,8 +225,8 @@ function renderSection(sec) {
   const autoTag = sec.auto_enabled ? '<span class="tag wait">自动测试运行中</span>' : '<span class="tag muted-tag">自动测试已关闭</span>';
   const cycleHint = fmtCycle(gs.interval_minutes || 30, rows.length);
   const customTag = (sec.group_settings && sec.group_settings.customized)
-    ? `<span class="tag muted-tag">独立配置：${esc(gs.model)} / ${esc(gs.level)} / ${esc(gs.reasoning_effort)} / ${gs.interval_minutes}分钟</span>`
-    : `<span class="tag muted-tag">继承默认：${esc(gs.model)} / ${esc(gs.level)} / ${esc(gs.reasoning_effort)} / ${gs.interval_minutes}分钟</span>`;
+    ? `<span class="tag muted-tag">独立配置：${esc(gs.model)} · ${esc(fmtLevel(gs.level))} · ${esc(fmtEffort(gs.reasoning_effort))} · 每 ${gs.interval_minutes} 分钟</span>`
+    : `<span class="tag muted-tag">继承默认：${esc(gs.model)} · ${esc(fmtLevel(gs.level))} · ${esc(fmtEffort(gs.reasoning_effort))} · 每 ${gs.interval_minutes} 分钟</span>`;
   const autoBtn = sec.auto_enabled
     ? `<button class="warn" onclick="setGroupAuto('${gkey}', false)">停止自动测试</button>`
     : `<button class="ok" onclick="setGroupAuto('${gkey}', true)">开始整组自动测试</button>`;
@@ -232,7 +239,6 @@ function renderSection(sec) {
         <div class="field">
           <label>每测 1 个号的间隔（分钟）</label>
           <input type="number" class="gs-interval" min="5" max="1440" step="5" value="${gs.interval_minutes || 30}" oninput="captureDraft('${gkey}')" />
-          <span class="hint">${cycleHint}</span>
         </div>
         <div class="field">
           <label>本组测试模型</label>
@@ -257,6 +263,7 @@ function renderSection(sec) {
         </div>
         <button class="primary" onclick="saveGroupSettings('${gkey}')">保存本组设置</button>
       </div>
+      <div class="group-cycle-hint">${cycleHint}</div>
     </div>` : '';
 
   const bodyHtml = rows.length ? rows.map(r => {
@@ -373,7 +380,7 @@ function chosenProbeParams() {
 
 async function probeOne(id) {
   const p = chosenProbeParams();
-  toast(`已提交账号 #${id} 测试（${p.model} / ${p.level} / ${p.reasoning_effort}）…`);
+  toast(`已提交账号 #${id} 测试（${p.model} · ${fmtLevel(p.level)} · ${fmtEffort(p.reasoning_effort)}）…`);
   await fetch(`/api/accounts/${id}/probe`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

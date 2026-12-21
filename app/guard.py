@@ -23,6 +23,8 @@ logger = logging.getLogger("sub2api-guard")
 GUARD_TAG_RE = re.compile(r"\n?\[sub2api-guard\][^\n]*$")
 VALID_LEVELS = ("quick", "standard", "full")
 VALID_EFFORTS = ("low", "medium", "high", "xhigh")
+LEVEL_ZH = {"quick": "轻量", "standard": "标准", "full": "完整"}
+EFFORT_ZH = {"low": "低", "medium": "中", "high": "高", "xhigh": "超高"}
 
 
 def _now_iso() -> str:
@@ -543,7 +545,7 @@ class AccountGuard:
                         self._pause_account(acc, failure_reason, all_accounts, groups_map)
                 else:
                     st["fail_streak"] = 0
-                    detail = f"正常 | 得分 {res.score}，耗时 {res.elapsed_seconds}s（{use_model} / {use_level} / {use_effort}）"
+                    detail = f"正常 | 得分 {res.score}，耗时 {res.elapsed_seconds}s（{use_model} · {LEVEL_ZH.get(use_level, use_level)} · {EFFORT_ZH.get(use_effort, use_effort)}）"
                     st["last_result"] = detail
                     logger.info("Probe PASSED for account %s (%s): %s", acc.id, acc.name, detail)
                     if is_primary and bool(st.get("paused_by_guard")) and settings["auto_recover"]:
