@@ -55,12 +55,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
   th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid #1f2937; vertical-align: middle; overflow-wrap: anywhere; }
   th { color: #94a3b8; font-weight: 500; white-space: nowrap; }
   td.nowrap { white-space: nowrap; overflow-wrap: normal; }
-  th.col-account, td.col-account { width: 21%; }
-  th.col-status, td.col-status { width: 13%; }
-  th.col-score, td.col-score { width: 7%; }
+  th.col-account, td.col-account { width: 22%; }
+  th.col-sched, td.col-sched { width: 8%; }
+  th.col-score, td.col-score { width: 12%; }
   th.col-latency, td.col-latency { width: 8%; }
   th.col-time, td.col-time { width: 13%; }
-  th.col-result, td.col-result { width: 22%; }
+  th.col-result, td.col-result { width: 21%; }
   th.col-action, td.col-action { width: 16%; text-align: right; }
   .status-line { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
   .sched-dot { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #cbd5e1; white-space: nowrap; }
@@ -307,13 +307,14 @@ function renderSection(sec) {
       dotCls = 'wait';
       schedText = '排队中';
     }
+    const schedHtml = `<span class="sched-dot"><span class="dot ${dotCls}"></span>${schedText}</span>`;
+    const scorePart = r.last_score !== null && r.last_score !== undefined
+      ? `<span class="${scoreClass(r.last_score)}">${r.last_score} 分</span>`
+      : '';
     const hTag = r.testing
       ? `<span class="tag wait">运行 <span data-timer-id="${r.id}">${fmtElapsed(Date.now() / 1000 - (r.testing_started_ts || Date.now() / 1000))}</span></span>`
       : healthTag(r.health_label, r.health_kind);
-    const statusHtml = `<div class="status-line"><span class="sched-dot"><span class="dot ${dotCls}"></span>${schedText}</span>${hTag}</div>`;
-    const scoreHtml = r.last_score !== null && r.last_score !== undefined
-      ? `<span class="${scoreClass(r.last_score)}">${r.last_score} 分</span>`
-      : '<span class="muted">未测</span>';
+    const stateScoreHtml = `<div class="status-line">${hTag}${scorePart}</div>`;
     const lat = r.testing
       ? `<span class="live-timer" data-timer-id="${r.id}">${fmtElapsed(Date.now() / 1000 - (r.testing_started_ts || Date.now() / 1000))}</span>`
       : (r.last_latency ? `${r.last_latency}s` : '-');
@@ -334,8 +335,8 @@ function renderSection(sec) {
           : `<button class="primary" onclick="probeOne(${r.id})">开始测试</button>`));
     return `<tr>
       <td class="col-account"><b>#${r.id}</b> ${esc(r.name)}</td>
-      <td class="col-status nowrap">${statusHtml}</td>
-      <td class="col-score nowrap">${scoreHtml}</td>
+      <td class="col-sched nowrap">${schedHtml}</td>
+      <td class="col-score nowrap">${stateScoreHtml}</td>
       <td class="col-latency nowrap">${lat}</td>
       <td class="col-time nowrap">${lastTimeHtml}</td>
       <td class="col-result">${res}</td>
@@ -359,7 +360,7 @@ function renderSection(sec) {
     <table>
       <thead>
         <tr>
-          <th class="col-account">账号</th><th class="col-status">调度 / 状态</th><th class="col-score">最近得分</th><th class="col-latency">耗时</th><th class="col-time">上次检测时间</th><th class="col-result">最近结果</th><th class="col-action">操作</th>
+          <th class="col-account">账号</th><th class="col-sched">调度</th><th class="col-score">状态 / 得分</th><th class="col-latency">耗时</th><th class="col-time">上次检测时间</th><th class="col-result">最近结果</th><th class="col-action">操作</th>
         </tr>
       </thead>
       <tbody>${bodyHtml}</tbody>
